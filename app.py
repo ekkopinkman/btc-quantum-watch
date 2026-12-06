@@ -1,0 +1,714 @@
+#!/usr/bin/env python3
+import json
+import os
+import sqlite3
+import subprocess
+import threading
+import time
+import urllib.request
+from datetime import datetime, timezone, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+DB_PATH = "/opt/ai_rent/monitor/alerts.db"
+ENV_PATH = "/opt/ai_rent/config.env"
+BOUNTY_FILE = "/opt/ai_rent/bounty/candidates.json"
+PORT = int(os.environ.get("MONITOR_PORT", "8503"))
+POLL_INTERVAL = 45
+WHALE_THRESHOLD_BTC = 50.0
+SOLANA_RPC = "https://api.mainnet-beta.solana.com"
+SOL_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+PRO_PRICE_USDC = 5.0
+PRO_PRICE_SOL_MIN = 0.03
+
+STATE = {
+    "started_at": datetime.now(timezone.utc).isoformat(),
+    "last_poll": None,
+    "tip_height": 0,
+    "last_scanned_height": 0,
+    "btc_usd": 0,
+    "fees": {},
+    "blocks_scanned": 0,
+    "alerts_found": 0,
+    "last_error": None,
+    "tg_bound": False,
+}
+
+
+def load_env():
+    cfg = {}
+    if os.path.exists(ENV_PATH):
+        with open(ENV_PATH, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                cfg[k.strip()] = v.strip().strip('"').strip("'")
+    return cfg
+
+
+def update_env_key(key, value):
+    lines = []
+    found = False
+    if os.path.exists(ENV_PATH):
+        with open(ENV_PATH, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.strip().startswith(f"{key}="):
+                    lines.append(f"{key}={value}\n")
+                    found = True
+                else:
+                    lines.append(line)
+    if not found:
+        lines.append(f"{key}={value}\n")
+    with open(ENV_PATH, "w", encoding="utf-8") as f:
+        f.writelines(lines)
+    os.chmod(ENV_PATH, 0o600)
+
+
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            txid TEXT UNIQUE,
+            block_height INTEGER,
+            btc_amount REAL,
+            usd_value REAL,
+            in_types TEXT,
+            out_types TEXT,
+            classification TEXT,
+            detected_at TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS subscribers (
+            chat_id TEXT PRIMARY KEY,
+            username TEXT,
+            tier TEXT DEFAULT 'free',
+            pro_until TEXT,
+            joined_at TEXT
+        )
+        """
+    )
+    # Migrate existing subscribers table if pro_until missing
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(subscribers)").fetchall()]
+    if "pro_until" not in cols:
+        conn.execute("ALTER TABLE subscribers ADD COLUMN pro_until TEXT")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tx_sig TEXT UNIQUE,
+            chat_id TEXT,
+            asset TEXT,
+            amount REAL,
+            usd_est REAL,
+            verified_at TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS watchlists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_id TEXT,
+            btc_address TEXT,
+            added_at TEXT,
+            UNIQUE(chat_id, btc_address)
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+
+def fetch_json(url, timeout=12):
+    req = urllib.request.Request(url, headers={"User-Agent": "btc-quantum-watch/1.2"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+def fetch_text(url, timeout=10):
+    req = urllib.request.Request(url, headers={"User-Agent": "btc-quantum-watch/1.2"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="replace").strip()
+
+
+def tg_api(method, payload=None, timeout=25):
+    cfg = load_env()
+    token = cfg.get("TG_BOT_TOKEN")
+    if not token:
+        return None
+    url = f"https://api.telegram.org/bot{token}/{method}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"} if data else {}
+    req = urllib.request.Request(url, data=data, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+def send_telegram(text, chat_id=None):
+    cfg = load_env()
+    target = str(chat_id or cfg.get("TG_CHAT_ID") or "").strip()
+    if not target or not cfg.get("TG_BOT_TOKEN"):
+        return False
+    try:
+        res = tg_api(
+            "sendMessage",
+            {
+                "chat_id": target,
+                "text": text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            },
+            timeout=12,
+        )
+        return bool(res and res.get("ok"))
+    except Exception:
+        return False
+
+
+def verify_solana_payment(tx_sig, expected_addr):
+    payload = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "getTransaction",
+        "params": [tx_sig, {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}],
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        SOLANA_RPC,
+        data=payload,
+        headers={"Content-Type": "application/json", "User-Agent": "btc-quantum-watch/1.2"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        res = json.loads(resp.read().decode("utf-8", errors="replace"))
+    tx = res.get("result")
+    if not tx:
+        return False, "Transaction not found yet on Solana mainnet. Wait a few seconds and retry."
+    meta = tx.get("meta") or {}
+    if meta.get("err") is not None:
+        return False, "Transaction failed on-chain."
+
+    # 1. Check SPL USDC balance delta for expected_addr
+    pre_tok = {}
+    for b in meta.get("preTokenBalances") or []:
+        if b.get("owner") == expected_addr and b.get("mint") == SOL_USDC_MINT:
+            amt = float((b.get("uiTokenAmount") or {}).get("uiAmount") or 0)
+            pre_tok[b.get("accountIndex")] = amt
+    for b in meta.get("postTokenBalances") or []:
+        if b.get("owner") == expected_addr and b.get("mint") == SOL_USDC_MINT:
+            post_amt = float((b.get("uiTokenAmount") or {}).get("uiAmount") or 0)
+            diff = post_amt - pre_tok.get(b.get("accountIndex"), 0.0)
+            if diff >= PRO_PRICE_USDC - 0.1:
+                return True, ("USDC", round(diff, 4), round(diff, 2))
+
+    # 2. Check native SOL balance delta for expected_addr
+    keys = ((tx.get("transaction") or {}).get("message") or {}).get("accountKeys") or []
+    pre_bal = meta.get("preBalances") or []
+    post_bal = meta.get("postBalances") or []
+    for idx, k in enumerate(keys):
+        pubkey = k.get("pubkey") if isinstance(k, dict) else k
+        if pubkey == expected_addr and idx < len(pre_bal) and idx < len(post_bal):
+            sol_diff = (post_bal[idx] - pre_bal[idx]) / 1e9
+            if sol_diff >= PRO_PRICE_SOL_MIN:
+                return True, ("SOL", round(sol_diff, 6), round(PRO_PRICE_USDC, 2))
+
+    return False, f"No qualifying payment (>= {PRO_PRICE_USDC} USDC or >= {PRO_PRICE_SOL_MIN} SOL) to {expected_addr} found in this TX."
+
+
+def is_pro_user(chat_id):
+    cfg = load_env()
+    if str(chat_id) == str(cfg.get("TG_CHAT_ID") or ""):
+        return True
+    conn = sqlite3.connect(DB_PATH)
+    row = conn.execute("SELECT tier, pro_until FROM subscribers WHERE chat_id=?", (str(chat_id),)).fetchone()
+    conn.close()
+    if not row or row[0] != "pro" or not row[1]:
+        return False
+    try:
+        return datetime.fromisoformat(row[1]) > datetime.now(timezone.utc)
+    except Exception:
+        return False
+
+
+def get_revenue_stats():
+    conn = sqlite3.connect(DB_PATH)
+    row = conn.execute("SELECT COUNT(*), COALESCE(SUM(usd_est), 0) FROM payments").fetchone()
+    conn.close()
+    return row[0], round(row[1], 2)
+
+
+def classify_tx(tx):
+    vins = tx.get("vin", [])
+    vouts = tx.get("vout", [])
+    in_types = sorted({(v.get("prevout") or {}).get("scriptpubkey_type", "unknown") for v in vins})
+    out_types = sorted({v.get("scriptpubkey_type", "unknown") for v in vouts})
+
+    legacy_in = any(t in ("p2pk", "p2pkh") for t in in_types)
+    modern_out = any(t in ("v0_p2wpkh", "v0_p2wsh", "v1_p2tr") for t in out_types)
+
+    if "p2pk" in in_types:
+        tag = "P2PK_ANCIENT_MIGRATION" if len(vouts) <= 3 else "P2PK_ANCIENT_SPLIT"
+    elif legacy_in and modern_out and len(vouts) <= 2:
+        tag = "LEGACY_TO_SEGWIT_MIGRATION"
+    elif len(vouts) >= 10:
+        tag = "WHALE_BATCH_DISTRIBUTION"
+    elif len(vins) >= 10 and len(vouts) <= 2:
+        tag = "WHALE_CONSOLIDATION"
+    else:
+        tag = "WHALE_TRANSFER"
+    return ",".join(in_types), ",".join(out_types), tag
+
+
+def scan_block(height):
+    bhash = fetch_text(f"https://mempool.space/api/block-height/{height}")
+    txs = fetch_json(f"https://mempool.space/api/block/{bhash}/txs/0")
+    btc_usd = STATE["btc_usd"] or 0
+    conn = sqlite3.connect(DB_PATH)
+    watches = conn.execute("SELECT chat_id, btc_address FROM watchlists").fetchall()
+    watch_map = {}
+    for cid, addr in watches:
+        watch_map.setdefault(addr, []).append(cid)
+
+    pro_chats = [
+        r[0]
+        for r in conn.execute("SELECT chat_id, pro_until FROM subscribers WHERE tier='pro'").fetchall()
+        if r[1] and r[1] > datetime.now(timezone.utc).isoformat()
+    ]
+    owner_id = load_env().get("TG_CHAT_ID")
+    if owner_id and owner_id not in pro_chats:
+        pro_chats.append(owner_id)
+
+    found_now = 0
+    for tx in txs:
+        if any(v.get("is_coinbase") for v in tx.get("vin", [])):
+            continue
+        sats = sum(v.get("value", 0) for v in tx.get("vout", []))
+        btc = sats / 1e8
+        in_types, out_types, tag = classify_tx(tx)
+        is_p2pk = "p2pk" in in_types.split(",")
+
+        # Check custom Pro watchlist hits
+        if watch_map:
+            tx_addrs = set()
+            for v in tx.get("vin", []):
+                a = (v.get("prevout") or {}).get("scriptpubkey_address")
+                if a:
+                    tx_addrs.add(a)
+            for v in tx.get("vout", []):
+                a = v.get("scriptpubkey_address")
+                if a:
+                    tx_addrs.add(a)
+            for matched in tx_addrs.intersection(watch_map.keys()):
+                for cid in watch_map[matched]:
+                    if is_pro_user(cid):
+                        send_telegram(
+                            f"👁️ <b>Watchlist Hit</b>\nAddress: <code>{matched}</code>\n"
+                            f"Amount: <b>{btc:,.4f} BTC</b> | Block #{height}\n"
+                            f"TX: https://mempool.space/tx/{tx['txid']}",
+                            chat_id=cid,
+                        )
+
+        if btc >= WHALE_THRESHOLD_BTC or (is_p2pk and btc >= 1.0):
+            now = datetime.now(timezone.utc).isoformat()
+            usd = round(btc * btc_usd, 2)
+            cur = conn.execute(
+                """
+                INSERT OR IGNORE INTO alerts
+                (txid, block_height, btc_amount, usd_value, in_types, out_types, classification, detected_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (tx["txid"], height, round(btc, 4), usd, in_types, out_types, tag, now),
+            )
+            if cur.rowcount > 0:
+                found_now += 1
+                if is_p2pk or btc >= 200.0:
+                    msg = (
+                        f"🚨 <b>BTC Quantum Watch Alert</b>\n"
+                        f"Type: <code>{tag}</code>\n"
+                        f"Amount: <b>{btc:,.2f} BTC</b> (~${usd:,.0f})\n"
+                        f"Block: #{height}\n"
+                        f"Flow: {in_types} → {out_types}\n"
+                        f"TX: https://mempool.space/tx/{tx['txid']}"
+                    )
+                    for cid in pro_chats:
+                        send_telegram(msg, chat_id=cid)
+    conn.execute("DELETE FROM alerts WHERE id NOT IN (SELECT id FROM alerts ORDER BY id DESC LIMIT 500)")
+    conn.commit()
+    total = conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
+    conn.close()
+    STATE["alerts_found"] = total
+    STATE["blocks_scanned"] += 1
+    return found_now
+
+
+def poll_loop():
+    while True:
+        try:
+            cfg = load_env()
+            STATE["tg_bound"] = bool(cfg.get("TG_CHAT_ID"))
+            tip = int(fetch_text("https://mempool.space/api/blocks/tip/height"))
+            STATE["tip_height"] = tip
+            prices = fetch_json("https://mempool.space/api/v1/prices")
+            STATE["btc_usd"] = prices.get("USD", STATE["btc_usd"])
+            fees = fetch_json("https://mempool.space/api/v1/fees/recommended")
+            STATE["fees"] = fees
+
+            if STATE["last_scanned_height"] == 0:
+                start_h = max(tip - 2, 1)
+            else:
+                start_h = STATE["last_scanned_height"] + 1
+
+            for h in range(start_h, min(tip + 1, start_h + 4)):
+                scan_block(h)
+                STATE["last_scanned_height"] = h
+                time.sleep(0.5)
+
+            STATE["last_poll"] = datetime.now(timezone.utc).isoformat()
+            STATE["last_error"] = None
+        except Exception as e:
+            STATE["last_error"] = str(e)
+        time.sleep(POLL_INTERVAL)
+
+
+def get_recent_alerts(limit=30):
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute("SELECT * FROM alerts ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def get_subscriber_count():
+    conn = sqlite3.connect(DB_PATH)
+    cnt = conn.execute("SELECT COUNT(*) FROM subscribers").fetchone()[0]
+    conn.close()
+    return cnt
+
+
+def build_owner_report():
+    cfg = load_env()
+    try:
+        disk = subprocess.check_output("df -h / | tail -n 1", shell=True, text=True).strip()
+        load = open("/proc/loadavg").read().split()[:3]
+    except Exception:
+        disk = "N/A"
+        load = ["N/A"]
+    bounty_cnt = 0
+    top_bounty = "暂无高分候选"
+    if os.path.exists(BOUNTY_FILE):
+        try:
+            bd = json.load(open(BOUNTY_FILE, "r", encoding="utf-8"))
+            bounty_cnt = bd.get("count", 0)
+            if bd.get("candidates"):
+                top = bd["candidates"][0]
+                top_bounty = f"${top.get('amount_usd',0)} {top.get('repo')} #{top.get('number')}"
+        except Exception:
+            pass
+    pay_cnt, rev_usd = get_revenue_stats()
+    rev_cny = round(rev_usd * 7.2, 1)
+    sol_ok = "已配置" if cfg.get("SOL_RECEIVE_ADDR") else "待配置"
+    gh_ok = "已配置" if cfg.get("GITHUB_TOKEN") else "待配置"
+    return (
+        f"📊 <b>AI 房租保卫战 · 实时战报</b>\n"
+        f"━━━━━━━━━━━━━━\n"
+        f"🎯 <b>收入进度</b>：¥{rev_cny} / ¥100（${rev_usd}，{pay_cnt} 笔链上收款）\n"
+        f"🧱 <b>方案 B（监控站 :8503）</b>\n"
+        f"  • BTC 现价：${STATE['btc_usd']:,} | 高度：#{STATE['tip_height']:,}\n"
+        f"  • 已扫区块：{STATE['blocks_scanned']} | 捕获告警：{STATE['alerts_found']}\n"
+        f"  • Bot 订阅用户：{get_subscriber_count()} 人\n"
+        f"💎 <b>方案 A（开源赏金）</b>\n"
+        f"  • 候选池：{bounty_cnt} 条 | Top1：{top_bounty}\n"
+        f"⚙️ <b>入口状态</b>：SOL收款({sol_ok}) | GitHub({gh_ok})\n"
+        f"🖥️ <b>服务器健康</b>：Load {' '.join(load)}\n"
+        f"  • 磁盘：<code>{disk}</code>\n"
+        f"🌐 看板：http://152.175.242.52:8503/"
+    )
+
+
+def tg_bot_loop():
+    offset = 0
+    try:
+        tg_api(
+            "setMyCommands",
+            {
+                "commands": [
+                    {"command": "status", "description": "Live BTC Quantum Watch status"},
+                    {"command": "alerts", "description": "Latest whale & P2PK alerts"},
+                    {"command": "pro", "description": "Upgrade to Pro ($5 USDC / SOL)"},
+                    {"command": "verify", "description": "Verify Solana TX hash to activate Pro"},
+                    {"command": "watch", "description": "Pro: watch a BTC address"},
+                    {"command": "report", "description": "Owner rent challenge report"},
+                ]
+            },
+            timeout=10,
+        )
+    except Exception:
+        pass
+
+    while True:
+        try:
+            cfg = load_env()
+            if not cfg.get("TG_BOT_TOKEN"):
+                time.sleep(10)
+                continue
+            res = tg_api("getUpdates", {"offset": offset, "timeout": 20}, timeout=28)
+            if not res or not res.get("ok"):
+                time.sleep(5)
+                continue
+            for upd in res.get("result", []):
+                offset = upd["update_id"] + 1
+                msg = upd.get("message") or {}
+                chat = msg.get("chat") or {}
+                chat_id = str(chat.get("id") or "")
+                text = (msg.get("text") or "").strip()
+                username = (msg.get("from") or {}).get("username") or ""
+                if not chat_id or not text:
+                    continue
+
+                conn = sqlite3.connect(DB_PATH)
+                conn.execute(
+                    "INSERT OR IGNORE INTO subscribers (chat_id, username, tier, joined_at) VALUES (?, ?, 'free', ?)",
+                    (chat_id, username, datetime.now(timezone.utc).isoformat()),
+                )
+                conn.commit()
+                conn.close()
+
+                owner_id = str(cfg.get("TG_CHAT_ID") or "").strip()
+                if text.startswith("/start"):
+                    if not owner_id:
+                        update_env_key("TG_CHAT_ID", chat_id)
+                        owner_id = chat_id
+                        STATE["tg_bound"] = True
+                        send_telegram(
+                            f"✅ <b>房东绑定成功！</b>\n"
+                            f"你的 Chat ID <code>{chat_id}</code> 已自动写入服务器。\n"
+                            f"从现在起，我会每天 <b>09:00 &amp; 21:00（北京时间）</b> 准时汇报进度，并在捕获 200+ BTC 巨鲸或远古 P2PK 异动时秒级推送！\n\n"
+                            + build_owner_report(),
+                            chat_id=chat_id,
+                        )
+                    else:
+                        send_telegram(
+                            "🛡️ <b>Welcome to BTC Quantum Watch &amp; Whale Radar</b>\n"
+                            "Real-time tracking of Satoshi-era P2PK migrations &amp; 50+ BTC whale moves.\n\n"
+                            "Commands:\n"
+                            "• /status — Live network &amp; radar status\n"
+                            "• /alerts — Latest 5 whale &amp; P2PK alerts\n"
+                            "• /pro — Upgrade to instant Pro alerts ($5/mo via Solana)\n"
+                            "• /verify &lt;tx_hash&gt; — Auto-activate Pro after payment\n"
+                            "• /watch &lt;btc_addr&gt; — Pro custom BTC address watchlist\n"
+                            "Dashboard: http://152.175.242.52:8503/",
+                            chat_id=chat_id,
+                        )
+                elif text.startswith("/status"):
+                    fees = STATE.get("fees") or {}
+                    send_telegram(
+                        f"📡 <b>BTC Quantum Watch Status</b>\n"
+                        f"• BTC Price: <b>${STATE['btc_usd']:,}</b>\n"
+                        f"• Tip Block: <b>#{STATE['tip_height']:,}</b>\n"
+                        f"• Fast Fee: {fees.get('fastestFee','-')} sat/vB\n"
+                        f"• Alerts Tracked: {STATE['alerts_found']}\n"
+                        f"• Web: http://152.175.242.52:8503/",
+                        chat_id=chat_id,
+                    )
+                elif text.startswith("/alerts"):
+                    alerts = get_recent_alerts(5)
+                    if not alerts:
+                        send_telegram("No alerts recorded yet. Scanning latest blocks...", chat_id=chat_id)
+                    else:
+                        lines = ["🐋 <b>Latest 5 Whale &amp; Legacy Alerts</b>\n"]
+                        for a in alerts:
+                            lines.append(
+                                f"• <b>{a['btc_amount']:,.2f} BTC</b> (~${a['usd_value']:,.0f}) | <code>{a['classification']}</code>\n"
+                                f"  Block #{a['block_height']} | <a href='https://mempool.space/tx/{a['txid']}'>View TX</a>"
+                            )
+                        send_telegram("\n".join(lines), chat_id=chat_id)
+                elif text.startswith("/pro"):
+                    sol_addr = cfg.get("SOL_RECEIVE_ADDR") or "Configuring"
+                    send_telegram(
+                        "⚡ <b>BTC Quantum Watch Pro ($5 / month)</b>\n"
+                        "• Instant push for P2PK ancient address awakenings &amp; 200+ BTC whales\n"
+                        "• Custom BTC wallet watchlist via <code>/watch &lt;btc_address&gt;</code> (up to 10)\n"
+                        "• Priority API access\n\n"
+                        f"Send <b>5 USDC (Solana SPL)</b> or <b>0.03+ SOL</b> to:\n"
+                        f"<code>{sol_addr}</code>\n\n"
+                        "Then send: <code>/verify YOUR_SOLANA_TX_HASH</code>\n"
+                        "Your Pro access activates automatically in seconds!",
+                        chat_id=chat_id,
+                    )
+                elif text.startswith("/verify"):
+                    parts = text.split(maxsplit=1)
+                    sol_addr = cfg.get("SOL_RECEIVE_ADDR")
+                    if len(parts) < 2:
+                        send_telegram("Usage: <code>/verify YOUR_SOLANA_TX_SIGNATURE</code>", chat_id=chat_id)
+                    elif not sol_addr:
+                        send_telegram("Payment address not configured yet.", chat_id=chat_id)
+                    else:
+                        sig = parts[1].strip()
+                        conn = sqlite3.connect(DB_PATH)
+                        exists = conn.execute("SELECT 1 FROM payments WHERE tx_sig=?", (sig,)).fetchone()
+                        conn.close()
+                        if exists:
+                            send_telegram("This TX signature has already been claimed.", chat_id=chat_id)
+                        else:
+                            send_telegram("🔍 Verifying transaction on Solana mainnet...", chat_id=chat_id)
+                            ok, info = verify_solana_payment(sig, sol_addr)
+                            if ok:
+                                asset, amt, usd_est = info
+                                until = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+                                now = datetime.now(timezone.utc).isoformat()
+                                conn = sqlite3.connect(DB_PATH)
+                                conn.execute(
+                                    "INSERT INTO payments (tx_sig, chat_id, asset, amount, usd_est, verified_at) VALUES (?, ?, ?, ?, ?, ?)",
+                                    (sig, chat_id, asset, amt, usd_est, now),
+                                )
+                                conn.execute(
+                                    "UPDATE subscribers SET tier='pro', pro_until=? WHERE chat_id=?",
+                                    (until, chat_id),
+                                )
+                                conn.commit()
+                                conn.close()
+                                send_telegram(
+                                    f"🎉 <b>Pro Activated!</b>\nReceived {amt} {asset}. Valid for 30 days.\n"
+                                    "Use <code>/watch &lt;btc_address&gt;</code> to add wallets.",
+                                    chat_id=chat_id,
+                                )
+                                if owner_id:
+                                    send_telegram(
+                                        f"💰 <b>房租进账啦！</b>\n用户 <code>@{username or chat_id}</code> 支付了 <b>{amt} {asset}</b> (~${usd_est})\n"
+                                        f"Solscan: https://solscan.io/tx/{sig}",
+                                        chat_id=owner_id,
+                                    )
+                            else:
+                                send_telegram(f"❌ Verification failed: {info}", chat_id=chat_id)
+                elif text.startswith("/watch"):
+                    if not is_pro_user(chat_id):
+                        send_telegram("🔒 Custom watchlists are a Pro feature ($5/mo). Send /pro to upgrade.", chat_id=chat_id)
+                    else:
+                        parts = text.split(maxsplit=1)
+                        if len(parts) < 2:
+                            conn = sqlite3.connect(DB_PATH)
+                            rows = conn.execute("SELECT btc_address FROM watchlists WHERE chat_id=?", (chat_id,)).fetchall()
+                            conn.close()
+                            cur_list = "\n".join(f"• <code>{r[0]}</code>" for r in rows) if rows else "Empty."
+                            send_telegram(f"👁️ <b>Your Watchlist</b>:\n{cur_list}\n\nAdd: <code>/watch &lt;btc_address&gt;</code>", chat_id=chat_id)
+                        else:
+                            addr = parts[1].strip()
+                            conn = sqlite3.connect(DB_PATH)
+                            cnt = conn.execute("SELECT COUNT(*) FROM watchlists WHERE chat_id=?", (chat_id,)).fetchone()[0]
+                            if cnt >= 10:
+                                conn.close()
+                                send_telegram("Watchlist limit reached (10 addresses).", chat_id=chat_id)
+                            else:
+                                conn.execute(
+                                    "INSERT OR IGNORE INTO watchlists (chat_id, btc_address, added_at) VALUES (?, ?, ?)",
+                                    (chat_id, addr, datetime.now(timezone.utc).isoformat()),
+                                )
+                                conn.commit()
+                                conn.close()
+                                send_telegram(f"✅ Added <code>{addr}</code> to your real-time BTC watchlist!", chat_id=chat_id)
+                elif text.startswith("/report"):
+                    if chat_id == owner_id:
+                        send_telegram(build_owner_report(), chat_id=chat_id)
+                    else:
+                        send_telegram("Owner-only command. Try /status, /alerts, or /pro.", chat_id=chat_id)
+        except Exception:
+            time.sleep(5)
+
+
+def render_html():
+    cfg = load_env()
+    alerts = get_recent_alerts(25)
+    sol_addr = cfg.get("SOL_RECEIVE_ADDR") or "Pending configuration"
+    tg_bot = cfg.get("TG_BOT_USERNAME") or "@btc_quantum_watch_bot"
+    rows_html = ""
+    for a in alerts:
+        badge_color = "#ef4444" if "P2PK" in a["classification"] else "#3b82f6"
+        rows_html += (
+            f"<tr>"
+            f"<td>#{a['block_height']}</td>"
+            f"<td><span style='background:{badge_color};padding:2px 8px;border-radius:999px;font-size:12px'>{a['classification']}</span></td>"
+            f"<td><b>{a['btc_amount']:,.2f} BTC</b><br><small style='color:#94a3b8'>${a['usd_value']:,.0f}</small></td>"
+            f"<td><small>{a['in_types']} &rarr; {a['out_types']}</small></td>"
+            f"<td><a href='https://mempool.space/tx/{a['txid']}' target='_blank' style='color:#38bdf8'>{a['txid'][:12]}...</a></td>"
+            f"</tr>"
+        )
+    if not rows_html:
+        rows_html = "<tr><td colspan='5' style='text-align:center;color:#94a3b8'>Scanning latest blocks for whale &amp; P2PK legacy moves...</td></tr>"
+
+    fees = STATE.get("fees") or {}
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BTC Quantum Watch &amp; Whale Radar</title>
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#0b1120; color:#e2e8f0; margin:0; padding:24px; }}
+  .wrap {{ max-width:1020px; margin:0 auto; }}
+  .cards {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin:16px 0 24px; }}
+  .card {{ background:#111827; border:1px solid #1e293b; border-radius:12px; padding:14px; }}
+  .label {{ font-size:12px; color:#94a3b8; }}
+  .val {{ font-size:22px; font-weight:700; margin-top:4px; color:#f8fafc; }}
+  table {{ width:100%; border-collapse:collapse; background:#111827; border-radius:12px; overflow:hidden; }}
+  th, td {{ padding:12px; text-align:left; border-bottom:1px solid #1e293b; font-size:14px; }}
+  th {{ background:#0f172a; color:#94a3b8; font-weight:600; }}
+  .pro {{ background:linear-gradient(135deg,#1e1b4b,#0f172a); border:1px solid #4f46e5; border-radius:12px; padding:18px; margin-top:24px; }}
+  code {{ background:#1e293b; padding:2px 6px; border-radius:6px; font-size:12px; word-break:break-all; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🛡️ BTC Quantum Watch &amp; Whale Radar</h1>
+  <p style="color:#94a3b8">Real-time detection of Satoshi-era P2PK exposed-key migrations, legacy-to-SegWit moves, and 50+ BTC whale flows.</p>
+  <div class="cards">
+    <div class="card"><div class="label">BTC Price</div><div class="val">${STATE['btc_usd']:,}</div></div>
+    <div class="card"><div class="label">Block Height</div><div class="val">#{STATE['tip_height']:,}</div></div>
+    <div class="card"><div class="label">Fast Fee</div><div class="val">{fees.get('fastestFee','-')} sat/vB</div></div>
+    <div class="card"><div class="label">Tracked Alerts</div><div class="val">{STATE['alerts_found']}</div></div>
+  </div>
+  <table>
+    <thead><tr><th>Block</th><th>Signal</th><th>Amount</th><th>Script Flow</th><th>TX</th></tr></thead>
+    <tbody>{rows_html}</tbody>
+  </table>
+  <div class="pro">
+    <h3 style="margin-top:0">⚡ Pro Real-Time Telegram &amp; Custom Watchlist ($5 / month)</h3>
+    <p style="color:#cbd5e1;margin:6px 0">Instant push for P2PK ancient awakenings + custom 10-wallet BTC watchlist. Auto-activated via Solana on-chain verification!</p>
+    <p style="color:#94a3b8;font-size:13px;margin:6px 0">1. Open Telegram Bot: <a href="https://t.me/{tg_bot.lstrip('@')}" target="_blank" style="color:#38bdf8">{tg_bot}</a></p>
+    <p style="color:#94a3b8;font-size:13px;margin:6px 0">2. Send <b>5 USDC (Solana)</b> or <b>0.03+ SOL</b> to: <code>{sol_addr}</code></p>
+    <p style="color:#94a3b8;font-size:13px;margin:6px 0">3. Send <code>/verify &lt;tx_hash&gt;</code> in Telegram to unlock Pro instantly.</p>
+    <p style="color:#64748b;font-size:12px;margin:8px 0 0">API: <code>/api/status</code> &bull; <code>/api/alerts</code> &bull; Last poll: {STATE['last_poll']}</p>
+  </div>
+</div>
+</body></html>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def _send(self, code, content_type, body):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path.startswith("/api/status"):
+            self._send(200, "application/json", json.dumps(STATE, ensure_ascii=False, indent=2))
+        elif self.path.startswith("/api/alerts"):
+            self._send(200, "application/json", json.dumps(get_recent_alerts(50), ensure_ascii=False, indent=2))
+        else:
+            self._send(200, "text/html; charset=utf-8", render_html())
+
+
+if __name__ == "__main__":
+    init_db()
+    threading.Thread(target=poll_loop, daemon=True).start()
+    threading.Thread(target=tg_bot_loop, daemon=True).start()
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    srv.serve_forever()

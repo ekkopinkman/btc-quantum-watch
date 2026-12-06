@@ -336,6 +336,13 @@ def scan_block(height):
                     )
                     for cid in pro_chats:
                         send_telegram(msg, chat_id=cid)
+                    pub_chan = load_env().get("TG_PUBLIC_CHANNEL")
+                    if pub_chan:
+                        chan_msg = (
+                            msg
+                            + "\n\n⚡ <i>Custom BTC wallet alerts ($5/mo Solana USDC): @btc_quantum_watch_bot</i>"
+                        )
+                        send_telegram(chan_msg, chat_id=pub_chan)
     conn.execute("DELETE FROM alerts WHERE id NOT IN (SELECT id FROM alerts ORDER BY id DESC LIMIT 500)")
     conn.commit()
     total = conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
@@ -455,12 +462,41 @@ def tg_bot_loop():
             if not cfg.get("TG_BOT_TOKEN"):
                 time.sleep(10)
                 continue
-            res = tg_api("getUpdates", {"offset": offset, "timeout": 20}, timeout=28)
+            res = tg_api(
+                "getUpdates",
+                {"offset": offset, "timeout": 20, "allowed_updates": ["message", "my_chat_member"]},
+                timeout=28,
+            )
             if not res or not res.get("ok"):
                 time.sleep(5)
                 continue
             for upd in res.get("result", []):
                 offset = upd["update_id"] + 1
+                # Auto-bind public channel when bot is promoted to admin
+                mcm = upd.get("my_chat_member")
+                if mcm:
+                    c_obj = mcm.get("chat") or {}
+                    new_status = (mcm.get("new_chat_member") or {}).get("status", "")
+                    if c_obj.get("type") == "channel" and new_status in ("administrator", "creator"):
+                        chan_ref = ("@" + c_obj["username"]) if c_obj.get("username") else str(c_obj.get("id"))
+                        update_env_key("TG_PUBLIC_CHANNEL", chan_ref)
+                        send_telegram(
+                            "🚀 <b>Autonomous Feed Connected!</b>\n"
+                            "This channel now receives:\n"
+                            "• Real-time BTC Whale &amp; P2PK Quantum alerts\n"
+                            "• Twice-daily Crypto &amp; AI Digests (08:30 &amp; 20:30 BJT)\n"
+                            "• Daily Cinema Reviews (10:00 &amp; 18:00 BJT)\n\n"
+                            "🌐 Radar: http://152.175.242.52:8503/ | 🎬 Cinema: http://152.175.242.52:8504/",
+                            chat_id=chan_ref,
+                        )
+                        own = str(cfg.get("TG_CHAT_ID") or "").strip()
+                        if own:
+                            send_telegram(
+                                f"✅ <b>公开频道自动绑定成功！</b>\n已锁定频道：<code>{chan_ref}</code>\n"
+                                "即日起将 24 小时全自动推送巨鲸异动、每日两期币圈/AI快讯与每日影评！",
+                                chat_id=own,
+                            )
+                    continue
                 msg = upd.get("message") or {}
                 chat = msg.get("chat") or {}
                 chat_id = str(chat.get("id") or "")
@@ -619,21 +655,44 @@ def tg_bot_loop():
             time.sleep(5)
 
 
+def render_rss():
+    alerts = get_recent_alerts(20)
+    items = []
+    for a in alerts:
+        items.append(
+            f"<item><title>{a['btc_amount']:,.2f} BTC ({a['classification']}) - Block #{a['block_height']}</title>"
+            f"<link>https://mempool.space/tx/{a['txid']}</link>"
+            f"<guid>{a['txid']}</guid>"
+            f"<description>Amount: {a['btc_amount']:,.2f} BTC (~${a['usd_value']:,.0f}) | Script Flow: {a['in_types']} -&gt; {a['out_types']}</description></item>"
+        )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>'
+        "<title>BTC Quantum Watch &amp; Whale Radar</title>"
+        "<link>http://152.175.242.52:8503/</link>"
+        "<description>Real-time Satoshi-era P2PK migrations &amp; 50+ BTC whale flows.</description>"
+        + "".join(items)
+        + "</channel></rss>"
+    )
+
+
 def render_html():
     cfg = load_env()
-    alerts = get_recent_alerts(25)
+    alerts = get_recent_alerts(35)
     sol_addr = cfg.get("SOL_RECEIVE_ADDR") or "Pending configuration"
     tg_bot = cfg.get("TG_BOT_USERNAME") or "@btc_quantum_watch_bot"
+    tg_chan = cfg.get("TG_PUBLIC_CHANNEL") or "@btc_whale_radar"
+    chan_slug = tg_chan.lstrip("@")
     rows_html = ""
     for a in alerts:
-        badge_color = "#ef4444" if "P2PK" in a["classification"] else "#3b82f6"
+        cls = a["classification"]
+        badge_color = "#ef4444" if "P2PK" in cls else ("#f59e0b" if "LEGACY" in cls else "#3b82f6")
         rows_html += (
-            f"<tr>"
+            f"<tr data-cls='{cls}' data-btc='{a['btc_amount']}'>"
             f"<td>#{a['block_height']}</td>"
-            f"<td><span style='background:{badge_color};padding:2px 8px;border-radius:999px;font-size:12px'>{a['classification']}</span></td>"
+            f"<td><span class='pill' style='background:{badge_color}'>{cls}</span></td>"
             f"<td><b>{a['btc_amount']:,.2f} BTC</b><br><small style='color:#94a3b8'>${a['usd_value']:,.0f}</small></td>"
             f"<td><small>{a['in_types']} &rarr; {a['out_types']}</small></td>"
-            f"<td><a href='https://mempool.space/tx/{a['txid']}' target='_blank' style='color:#38bdf8'>{a['txid'][:12]}...</a></td>"
+            f"<td><a href='https://mempool.space/tx/{a['txid']}' target='_blank' rel='noopener' style='color:#38bdf8'>{a['txid'][:12]}...</a></td>"
             f"</tr>"
         )
     if not rows_html:
@@ -644,44 +703,112 @@ def render_html():
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BTC Quantum Watch &amp; Whale Radar</title>
+<title>BTC Quantum Watch &amp; Whale Radar — Real-Time P2PK &amp; Whale Monitor</title>
+<meta name="description" content="Live Bitcoin block-by-block radar tracking Satoshi-era P2PK exposed-key migrations, legacy-to-SegWit moves, and 50+ BTC whales.">
+<meta property="og:title" content="BTC Quantum Watch &amp; Whale Radar">
+<meta property="og:description" content="Real-time P2PK ancient migration &amp; 50+ BTC whale tracker with free Telegram channel and Pro custom watchlists.">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="application/rss+xml" title="BTC Quantum Watch RSS" href="/rss.xml">
 <style>
-  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#0b1120; color:#e2e8f0; margin:0; padding:24px; }}
-  .wrap {{ max-width:1020px; margin:0 auto; }}
-  .cards {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin:16px 0 24px; }}
+  * {{ box-sizing:border-box; }}
+  body {{ font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; background:#070b14; color:#e2e8f0; margin:0; padding:20px; }}
+  .wrap {{ max-width:1060px; margin:0 auto; }}
+  .top {{ display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px; }}
+  .live-dot {{ display:inline-block; width:9px; height:9px; border-radius:50%; background:#22c55e; margin-right:6px; box-shadow:0 0 8px #22c55e; }}
+  .btn {{ display:inline-block; padding:8px 14px; border-radius:9px; font-size:13px; font-weight:600; text-decoration:none; border:1px solid #334155; color:#f8fafc; background:#1e293b; cursor:pointer; }}
+  .btn:hover {{ border-color:#38bdf8; color:#38bdf8; }}
+  .btn-primary {{ background:#2563eb; border-color:#3b82f6; color:#fff; }}
+  .btn-primary:hover {{ background:#1d4ed8; color:#fff; }}
+  .cards {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:12px; margin:16px 0 20px; }}
   .card {{ background:#111827; border:1px solid #1e293b; border-radius:12px; padding:14px; }}
   .label {{ font-size:12px; color:#94a3b8; }}
   .val {{ font-size:22px; font-weight:700; margin-top:4px; color:#f8fafc; }}
-  table {{ width:100%; border-collapse:collapse; background:#111827; border-radius:12px; overflow:hidden; }}
+  .filters {{ display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }}
+  .tab {{ padding:6px 12px; border-radius:999px; font-size:12px; background:#111827; border:1px solid #1e293b; color:#cbd5e1; cursor:pointer; }}
+  .tab.active, .tab:hover {{ background:#1d4ed8; border-color:#3b82f6; color:#fff; }}
+  .table-wrap {{ overflow-x:auto; border-radius:12px; border:1px solid #1e293b; }}
+  table {{ width:100%; border-collapse:collapse; background:#111827; min-width:620px; }}
   th, td {{ padding:12px; text-align:left; border-bottom:1px solid #1e293b; font-size:14px; }}
   th {{ background:#0f172a; color:#94a3b8; font-weight:600; }}
-  .pro {{ background:linear-gradient(135deg,#1e1b4b,#0f172a); border:1px solid #4f46e5; border-radius:12px; padding:18px; margin-top:24px; }}
-  code {{ background:#1e293b; padding:2px 6px; border-radius:6px; font-size:12px; word-break:break-all; }}
+  .pill {{ padding:3px 9px; border-radius:999px; font-size:11px; font-weight:600; color:#fff; white-space:nowrap; }}
+  .pro {{ background:linear-gradient(135deg,#1e1b4b,#0f172a); border:1px solid #4f46e5; border-radius:14px; padding:20px; margin-top:24px; }}
+  code {{ background:#1e293b; padding:3px 7px; border-radius:6px; font-size:12px; word-break:break-all; }}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>🛡️ BTC Quantum Watch &amp; Whale Radar</h1>
-  <p style="color:#94a3b8">Real-time detection of Satoshi-era P2PK exposed-key migrations, legacy-to-SegWit moves, and 50+ BTC whale flows.</p>
-  <div class="cards">
-    <div class="card"><div class="label">BTC Price</div><div class="val">${STATE['btc_usd']:,}</div></div>
-    <div class="card"><div class="label">Block Height</div><div class="val">#{STATE['tip_height']:,}</div></div>
-    <div class="card"><div class="label">Fast Fee</div><div class="val">{fees.get('fastestFee','-')} sat/vB</div></div>
-    <div class="card"><div class="label">Tracked Alerts</div><div class="val">{STATE['alerts_found']}</div></div>
+  <div class="top">
+    <div>
+      <h1 style="margin:0;font-size:24px">🛡️ BTC Quantum Watch &amp; Whale Radar</h1>
+      <p style="color:#94a3b8;margin:6px 0 0;font-size:14px"><span class="live-dot"></span>Auto-refreshing every 30s &bull; Satoshi-era P2PK &amp; 50+ BTC whale tracker</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <a class="btn btn-primary" href="https://t.me/{chan_slug}" target="_blank" rel="noopener">📢 Join Free Channel ({tg_chan})</a>
+      <a class="btn" href="https://t.me/{tg_bot.lstrip('@')}" target="_blank" rel="noopener">🤖 Open Bot</a>
+      <a class="btn" href="https://github.com/ekkopinkman/btc-quantum-watch" target="_blank" rel="noopener">⭐ GitHub</a>
+      <a class="btn" href="http://152.175.242.52:8504/" target="_blank" rel="noopener">🎬 Daily Cinema</a>
+    </div>
   </div>
-  <table>
-    <thead><tr><th>Block</th><th>Signal</th><th>Amount</th><th>Script Flow</th><th>TX</th></tr></thead>
-    <tbody>{rows_html}</tbody>
-  </table>
+  <div class="cards">
+    <div class="card"><div class="label">BTC Price</div><div class="val" id="btc-usd">${STATE['btc_usd']:,}</div></div>
+    <div class="card"><div class="label">Block Height</div><div class="val" id="tip-h">#{STATE['tip_height']:,}</div></div>
+    <div class="card"><div class="label">Fast Fee</div><div class="val" id="fee-v">{fees.get('fastestFee','-')} sat/vB</div></div>
+    <div class="card"><div class="label">Tracked Alerts</div><div class="val" id="cnt-v">{STATE['alerts_found']}</div></div>
+  </div>
+  <div class="filters">
+    <button class="tab active" onclick="filterRows('ALL', this)">All Signals</button>
+    <button class="tab" onclick="filterRows('MIGRATION', this)">🛡️ P2PK / Legacy Migrations</button>
+    <button class="tab" onclick="filterRows('WHALE100', this)">🐋 100+ BTC Mega Whales</button>
+    <button class="tab" onclick="filterRows('CONSOLIDATION', this)">📦 Consolidations</button>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Block</th><th>Signal</th><th>Amount</th><th>Script Flow</th><th>TX</th></tr></thead>
+      <tbody id="alert-body">{rows_html}</tbody>
+    </table>
+  </div>
   <div class="pro">
     <h3 style="margin-top:0">⚡ Pro Real-Time Telegram &amp; Custom Watchlist ($5 / month)</h3>
-    <p style="color:#cbd5e1;margin:6px 0">Instant push for P2PK ancient awakenings + custom 10-wallet BTC watchlist. Auto-activated via Solana on-chain verification!</p>
-    <p style="color:#94a3b8;font-size:13px;margin:6px 0">1. Open Telegram Bot: <a href="https://t.me/{tg_bot.lstrip('@')}" target="_blank" style="color:#38bdf8">{tg_bot}</a></p>
-    <p style="color:#94a3b8;font-size:13px;margin:6px 0">2. Send <b>5 USDC (Solana)</b> or <b>0.03+ SOL</b> to: <code>{sol_addr}</code></p>
-    <p style="color:#94a3b8;font-size:13px;margin:6px 0">3. Send <code>/verify &lt;tx_hash&gt;</code> in Telegram to unlock Pro instantly.</p>
-    <p style="color:#64748b;font-size:12px;margin:8px 0 0">API: <code>/api/status</code> &bull; <code>/api/alerts</code> &bull; Last poll: {STATE['last_poll']}</p>
+    <p style="color:#cbd5e1;margin:6px 0">Instant alerts for P2PK ancient awakenings + custom 10-wallet BTC watchlist. Auto-activated via Solana mainnet verification.</p>
+    <p style="color:#94a3b8;font-size:13px;margin:8px 0">1. Open Bot: <a href="https://t.me/{tg_bot.lstrip('@')}" target="_blank" style="color:#38bdf8">{tg_bot}</a> &nbsp;|&nbsp; Free Feed: <a href="https://t.me/{chan_slug}" target="_blank" style="color:#38bdf8">{tg_chan}</a></p>
+    <p style="color:#94a3b8;font-size:13px;margin:8px 0">2. Send <b>5 USDC (Solana)</b> or <b>0.03+ SOL</b> to: <code id="sol-addr">{sol_addr}</code> <button class="btn" style="padding:3px 9px;font-size:12px;margin-left:6px" onclick="copySol()">Copy</button></p>
+    <p style="color:#94a3b8;font-size:13px;margin:8px 0">3. Send <code>/verify &lt;tx_hash&gt;</code> in Telegram to unlock Pro in seconds.</p>
+    <p style="color:#64748b;font-size:12px;margin:10px 0 0">Open API: <a href="/api/status" style="color:#64748b">/api/status</a> &bull; <a href="/api/alerts" style="color:#64748b">/api/alerts</a> &bull; <a href="/rss.xml" style="color:#64748b">/rss.xml</a> &bull; Last poll: <span id="last-poll">{STATE['last_poll']}</span></p>
   </div>
 </div>
+<script>
+let activeFilter = 'ALL';
+function filterRows(mode, btn) {{
+  activeFilter = mode;
+  document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  document.querySelectorAll('#alert-body tr[data-cls]').forEach(tr => {{
+    const cls = tr.dataset.cls || '';
+    const btc = parseFloat(tr.dataset.btc || '0');
+    let show = true;
+    if (mode === 'MIGRATION') show = cls.includes('P2PK') || cls.includes('LEGACY');
+    else if (mode === 'WHALE100') show = btc >= 100;
+    else if (mode === 'CONSOLIDATION') show = cls.includes('CONSOLIDATION');
+    tr.style.display = show ? '' : 'none';
+  }});
+}}
+function copySol() {{
+  navigator.clipboard.writeText(document.getElementById('sol-addr').innerText);
+  event.target.innerText = 'Copied!';
+  setTimeout(() => event.target.innerText = 'Copy', 1800);
+}}
+setInterval(async () => {{
+  try {{
+    const st = await (await fetch('/api/status')).json();
+    document.getElementById('btc-usd').innerText = '$' + Number(st.btc_usd || 0).toLocaleString();
+    document.getElementById('tip-h').innerText = '#' + Number(st.tip_height || 0).toLocaleString();
+    document.getElementById('fee-v').innerText = ((st.fees || {{}}).fastestFee || '-') + ' sat/vB';
+    document.getElementById('cnt-v').innerText = st.alerts_found;
+    document.getElementById('last-poll').innerText = st.last_poll || '';
+  }} catch (e) {{}}
+}}, 30000);
+</script>
 </body></html>"""
 
 
@@ -689,21 +816,36 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def _send(self, code, content_type, body):
+    def _send(self, code, content_type, body, head_only=False):
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
         self.end_headers()
-        self.wfile.write(data)
+        if not head_only:
+            self.wfile.write(data)
+
+    def _route(self, head_only=False):
+        if self.path.startswith("/api/status"):
+            self._send(200, "application/json", json.dumps(STATE, ensure_ascii=False, indent=2), head_only)
+        elif self.path.startswith("/api/alerts"):
+            self._send(200, "application/json", json.dumps(get_recent_alerts(50), ensure_ascii=False, indent=2), head_only)
+        elif self.path.startswith("/rss.xml"):
+            self._send(200, "application/rss+xml; charset=utf-8", render_rss(), head_only)
+        elif self.path.startswith("/robots.txt"):
+            self._send(200, "text/plain; charset=utf-8", "User-agent: *\nAllow: /\nSitemap: http://152.175.242.52:8503/sitemap.xml\n", head_only)
+        elif self.path.startswith("/sitemap.xml"):
+            sm = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>http://152.175.242.52:8503/</loc></url></urlset>'
+            self._send(200, "application/xml; charset=utf-8", sm, head_only)
+        else:
+            self._send(200, "text/html; charset=utf-8", render_html(), head_only)
 
     def do_GET(self):
-        if self.path.startswith("/api/status"):
-            self._send(200, "application/json", json.dumps(STATE, ensure_ascii=False, indent=2))
-        elif self.path.startswith("/api/alerts"):
-            self._send(200, "application/json", json.dumps(get_recent_alerts(50), ensure_ascii=False, indent=2))
-        else:
-            self._send(200, "text/html; charset=utf-8", render_html())
+        self._route(head_only=False)
+
+    def do_HEAD(self):
+        self._route(head_only=True)
 
 
 if __name__ == "__main__":

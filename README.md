@@ -1,9 +1,9 @@
 # BTC Quantum Watch & Whale Radar
 
-Lightweight, zero-dependency Python real-time monitor for **Satoshi-era P2PK exposed-public-key migrations**, legacy-to-SegWit moves, and **50+ BTC whale transactions**, with built-in **Telegram Bot alerts** and **Solana USDC/SOL on-chain Pro auto-verification**.
+Lightweight, zero-dependency Python real-time monitor for **Satoshi-era P2PK exposed-public-key migrations**, legacy-to-SegWit moves, and **50+ BTC whale transactions**, with built-in **Telegram Channel: [@btc_whale_radar](https://t.me/btc_whale_radar) | Bot: [@btc_quantum_watch_bot](https://t.me/btc_quantum_watch_bot)
 
 - **Live Web Dashboard**: http://152.175.242.52:8503/
-- **Telegram Bot**: [@btc_quantum_watch_bot](https://t.me/btc_quantum_watch_bot)
+- **Telegram Channel: [@btc_whale_radar](https://t.me/btc_whale_radar) | Bot: [@btc_quantum_watch_bot](https://t.me/btc_quantum_watch_bot)
 - **JSON API**: `/api/status` | `/api/alerts`
 
 ## Why This Exists
@@ -16,7 +16,7 @@ Following late-2026 post-quantum security advisories, early Bitcoin holders star
 
 ## Features
 - **Ultra-lightweight**: Pure Python 3 standard library (~23 MB RAM, SQLite storage, zero pip dependencies).
-- **Telegram Bot Commands**: `/status`, `/alerts`, `/pro`, `/verify <solana_tx>`, `/watch <btc_address>`.
+- **Telegram Channel: [@btc_whale_radar](https://t.me/btc_whale_radar) | Bot: [@btc_quantum_watch_bot](https://t.me/btc_quantum_watch_bot)
 - **Non-custodial Crypto Subscriptions**: Automated on-chain Solana RPC verification for USDC (SPL) or SOL payments.
 
 ## Quick Start

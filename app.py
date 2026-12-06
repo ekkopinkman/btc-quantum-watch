@@ -396,6 +396,86 @@ def get_subscriber_count():
     return cnt
 
 
+def analyze_btc_quantum_risk(addr: str) -> dict:
+    addr = (addr or "").strip()
+    if len(addr) < 26 or len(addr) > 90 or not all(c.isalnum() for c in addr):
+        return {"ok": False, "error": "Invalid Bitcoin address format / 无效的比特币地址格式"}
+    try:
+        info = fetch_json(f"https://mempool.space/api/address/{addr}", timeout=10)
+    except Exception as e:
+        return {"ok": False, "error": f"Lookup failed (verify address exists): {e}"}
+
+    cs = info.get("chain_stats") or {}
+    funded_sats = cs.get("funded_txo_sum", 0)
+    spent_sats = cs.get("spent_txo_sum", 0)
+    bal_btc = round((funded_sats - spent_sats) / 1e8, 8)
+    bal_usd = round(bal_btc * (STATE.get("btc_usd") or 0), 2)
+    spent_cnt = cs.get("spent_txo_count", 0)
+    funded_cnt = cs.get("funded_txo_count", 0)
+
+    if addr.startswith("bc1p"):
+        addr_type = "Taproot (P2TR / bc1p)"
+        pubkey_exposed = True
+        risk = "MODERATE" if bal_btc > 0 else "LOW"
+        grade = "B-" if bal_btc > 0 else "A"
+        advice_en = "Taproot encodes a tweaked public key directly in the address. Safe today, but consider migrating cold long-term storage to a fresh bc1q address until BIP-360/PQ soft forks activate."
+        advice_zh = "Taproot 地址本身包含可推导的公钥信息。当前安全，但在比特币抗量子软分叉（BIP-360 等）激活前，超长期冷囤建议优先使用未花过的 bc1q 地址。"
+    elif addr.startswith("bc1q"):
+        addr_type = "Native SegWit (P2WPKH / bc1q)"
+        pubkey_exposed = spent_cnt > 0
+        if pubkey_exposed and bal_btc > 0:
+            risk, grade = "HIGH", "C"
+            advice_en = "Address reuse detected! You spent from this address and still hold funds here, leaving its public key exposed on-chain. Sweep full balance to a brand-new bc1q address."
+            advice_zh = "检测到地址复用！该地址已有转出记录（公钥已在链上暴露）且仍有余额，建议一次性将全部余额归集到一个全新的 bc1q 地址且不再复用。"
+        else:
+            risk, grade = "SAFE", "A+"
+            advice_en = "Public key is hidden behind a quantum-resistant SHA-256/RIPEMD-160 hash. Keep it receive-only and never reuse after spending."
+            advice_zh = "公钥被抗量子哈希指纹完整隐藏，防长期暴露安全性最高！继续保持只进不出，未来转出后不要再复用该地址。"
+    elif addr.startswith("3"):
+        addr_type = "Nested SegWit / Multisig (P2SH / 3...)"
+        pubkey_exposed = spent_cnt > 0
+        if pubkey_exposed and bal_btc > 0:
+            risk, grade = "HIGH", "C"
+            advice_en = "Redeem script & public keys were revealed on spend while balance remains. Migrate remaining balance to a fresh bc1q address."
+            advice_zh = "该地址已有转出记录导致脚本/公钥暴露，且当前仍有余额。建议迁移至全新 bc1q 地址。"
+        else:
+            risk, grade = "SAFE", "A"
+            advice_en = "Protected by script hash (not yet spent). Avoid reusing once spent."
+            advice_zh = "目前仅暴露脚本哈希，未发生转出，长期暴露风险低。切记花过之后不要复用。"
+    elif addr.startswith("1"):
+        addr_type = "Legacy (P2PKH / 1...)"
+        pubkey_exposed = spent_cnt > 0
+        if pubkey_exposed and bal_btc > 0:
+            risk, grade = "HIGH", "D"
+            advice_en = "Legacy address with exposed public key and active balance! Sweep full balance to a fresh Native SegWit (bc1q) address immediately to eliminate long-exposure risk."
+            advice_zh = "高风险预警：传统 1 开头旧地址已有转出（公钥已暴露）且仍有余额！建议尽快一次性转移至全新的 bc1q 原生隔离见证地址。"
+        else:
+            risk, grade = "MODERATE" if bal_btc > 0 else "SAFE", "B+"
+            advice_en = "Public key is currently hash-protected (never spent), though migrating long-term cold storage to Native SegWit (bc1q) lowers future fees and prepares for PQ upgrades."
+            advice_zh = "目前尚未转出，公钥仍被哈希隐藏；但仍建议长期持仓择机迁移至手续费更低、生态兼容性更好的全新 bc1q 地址。"
+    else:
+        addr_type = "Other / Non-Standard"
+        pubkey_exposed = True
+        risk, grade = "MODERATE", "B"
+        advice_en = "Verify script type carefully and avoid holding long-term funds on exposed keys."
+        advice_zh = "请核实地址脚本类型，避免在暴露公钥的旧格式地址中长期囤币。"
+
+    return {
+        "ok": True,
+        "address": addr,
+        "addr_type": addr_type,
+        "balance_btc": bal_btc,
+        "balance_usd": bal_usd,
+        "funded_txos": funded_cnt,
+        "spent_txos": spent_cnt,
+        "pubkey_exposed": pubkey_exposed,
+        "risk": risk,
+        "grade": grade,
+        "advice_en": advice_en,
+        "advice_zh": advice_zh,
+    }
+
+
 def build_owner_report():
     cfg = load_env()
     try:
@@ -479,23 +559,32 @@ def tg_bot_loop():
                     new_status = (mcm.get("new_chat_member") or {}).get("status", "")
                     if c_obj.get("type") == "channel" and new_status in ("administrator", "creator"):
                         chan_ref = ("@" + c_obj["username"]) if c_obj.get("username") else str(c_obj.get("id"))
-                        update_env_key("TG_PUBLIC_CHANNEL", chan_ref)
-                        send_telegram(
-                            "🚀 <b>Autonomous Feed Connected!</b>\n"
-                            "This channel now receives:\n"
-                            "• Real-time BTC Whale &amp; P2PK Quantum alerts\n"
-                            "• Twice-daily Crypto &amp; AI Digests (08:30 &amp; 20:30 BJT)\n"
-                            "• Daily Cinema Reviews (10:00 &amp; 18:00 BJT)\n\n"
-                            "🌐 Radar: http://152.175.242.52:8503/ | 🎬 Cinema: http://152.175.242.52:8504/",
-                            chat_id=chan_ref,
-                        )
-                        own = str(cfg.get("TG_CHAT_ID") or "").strip()
-                        if own:
+                        chan_meta = (chan_ref + " " + (c_obj.get("title") or "")).lower()
+                        is_movie_chan = any(k in chan_meta for k in ["movie", "cinema", "film", "影评", "电影"]) or bool(cfg.get("TG_PUBLIC_CHANNEL"))
+                        if is_movie_chan and chan_ref != cfg.get("TG_PUBLIC_CHANNEL"):
+                            update_env_key("TG_MOVIE_CHANNEL", chan_ref)
                             send_telegram(
-                                f"✅ <b>公开频道自动绑定成功！</b>\n已锁定频道：<code>{chan_ref}</code>\n"
-                                "即日起将 24 小时全自动推送巨鲸异动、每日两期币圈/AI快讯与每日影评！",
-                                chat_id=own,
+                                "🎬 <b>每日影评志频道已上线！</b>\n每天 10:00 &amp; 18:00 自动推送全球热映高分影评与避雷指南。\n🌐 独立站：http://152.175.242.52:8504/",
+                                chat_id=chan_ref,
                             )
+                            own = str(cfg.get("TG_CHAT_ID") or "").strip()
+                            if own:
+                                send_telegram(f"✅ <b>独立影评频道绑定成功！</b> <code>{chan_ref}</code>（与币圈频道彻底分离）", chat_id=own)
+                        else:
+                            update_env_key("TG_PUBLIC_CHANNEL", chan_ref)
+                            send_telegram(
+                                "🚀 <b>BTC Whale &amp; AI Radar Feed Connected!</b>\n"
+                                "• Real-time BTC Whale &amp; P2PK Quantum alerts\n"
+                                "• Twice-daily Crypto &amp; AI Digests (08:30 &amp; 20:30 BJT)\n\n"
+                                "🌐 Live Radar: http://152.175.242.52:8503/ | 🤖 Pro Bot: @btc_quantum_watch_bot",
+                                chat_id=chan_ref,
+                            )
+                            own = str(cfg.get("TG_CHAT_ID") or "").strip()
+                            if own:
+                                send_telegram(
+                                    f"✅ <b>币圈公开频道绑定成功！</b> <code>{chan_ref}</code>（100% 垂直币圈/AI内容）",
+                                    chat_id=own,
+                                )
                     continue
                 msg = upd.get("message") or {}
                 chat = msg.get("chat") or {}
@@ -646,6 +735,27 @@ def tg_bot_loop():
                                 conn.commit()
                                 conn.close()
                                 send_telegram(f"✅ Added <code>{addr}</code> to your real-time BTC watchlist!", chat_id=chat_id)
+                elif text.startswith("/check"):
+                    parts = text.split(maxsplit=1)
+                    if len(parts) < 2:
+                        send_telegram("Usage: <code>/check 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa</code>", chat_id=chat_id)
+                    else:
+                        res_q = analyze_btc_quantum_risk(parts[1].strip())
+                        if not res_q.get("ok"):
+                            send_telegram(f"❌ {res_q.get('error')}", chat_id=chat_id)
+                        else:
+                            exp_lbl = "⚠️ EXPOSED (已暴露)" if res_q["pubkey_exposed"] else "✅ HIDDEN (安全隐藏)"
+                            send_telegram(
+                                f"🛡️ <b>BTC Quantum Safety Audit</b>\n"
+                                f"Address: <code>{res_q['address']}</code>\n"
+                                f"Grade: <b>{res_q['grade']}</b> ({res_q['risk']})\n"
+                                f"Type: {res_q['addr_type']}\n"
+                                f"Public Key: {exp_lbl}\n"
+                                f"Balance: <b>{res_q['balance_btc']} BTC</b> (~${res_q['balance_usd']:,.2f})\n"
+                                f"TXs: {res_q['funded_txos']} in / {res_q['spent_txos']} out\n\n"
+                                f"💡 {res_q['advice_zh']}\n<i>{res_q['advice_en']}</i>",
+                                chat_id=chat_id,
+                            )
                 elif text.startswith("/report"):
                     if chat_id == owner_id:
                         send_telegram(build_owner_report(), chat_id=chat_id)
@@ -666,7 +776,9 @@ def render_rss():
             f"<description>Amount: {a['btc_amount']:,.2f} BTC (~${a['usd_value']:,.0f}) | Script Flow: {a['in_types']} -&gt; {a['out_types']}</description></item>"
         )
     return (
-        '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>'
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<?xml-stylesheet type="text/xsl" href="/rss.xsl"?>'
+        '<rss version="2.0"><channel>'
         "<title>BTC Quantum Watch &amp; Whale Radar</title>"
         "<link>http://152.175.242.52:8503/</link>"
         "<description>Real-time Satoshi-era P2PK migrations &amp; 50+ BTC whale flows.</description>"
@@ -675,7 +787,113 @@ def render_rss():
     )
 
 
-def render_html():
+def render_rss_xsl():
+    return """<?xml version="1.0" encoding="UTF-8"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+<xsl:output method="html" encoding="UTF-8"/>
+<xsl:template match="/rss">
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>RSS Feed · BTC Quantum Watch</title>
+<style>
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#070b14;color:#e2e8f0;margin:0;padding:24px;}
+  .wrap{max-width:860px;margin:0 auto;}
+  .box{background:#111827;border:1px solid #1e293b;border-radius:14px;padding:20px;margin-bottom:20px;}
+  .item{background:#111827;border:1px solid #1e293b;border-radius:12px;padding:14px;margin-bottom:10px;}
+  a{color:#38bdf8;text-decoration:none;}
+  code{background:#1e293b;padding:4px 8px;border-radius:6px;font-size:13px;}
+</style></head><body><div class="wrap">
+  <p><a href="/">← Back to BTC Radar / 返回雷达首页</a></p>
+  <div class="box">
+    <h1 style="margin:0 0 8px">📡 <xsl:value-of select="channel/title"/> — RSS Feed</h1>
+    <p style="color:#94a3b8;margin:6px 0">Paste this URL into Follow, Feedly, Inoreader, or any RSS reader:</p>
+    <p><code>http://152.175.242.52:8503/rss.xml</code></p>
+  </div>
+  <xsl:for-each select="channel/item">
+    <div class="item">
+      <h3 style="margin:0 0 4px"><a href="{link}" target="_blank"><xsl:value-of select="title"/></a></h3>
+      <p style="color:#cbd5e1;font-size:13px;margin:0"><xsl:value-of select="description"/></p>
+    </div>
+  </xsl:for-each>
+</div></body></html>
+</xsl:template></xsl:stylesheet>"""
+
+
+RADAR_I18N = {
+    "en": {
+        "title": "BTC Quantum Watch & Whale Radar",
+        "sub": "Auto-refreshing every 30s • Satoshi-era P2PK & 50+ BTC whale tracker",
+        "join": "📢 Join Free Channel",
+        "bot": "🤖 Open Bot",
+        "c_price": "BTC Price",
+        "c_block": "Block Height",
+        "c_fee": "Fast Fee",
+        "c_alerts": "Tracked Alerts",
+        "f_all": "All Signals",
+        "f_mig": "🛡️ P2PK / Legacy Migrations",
+        "f_mega": "🐋 100+ BTC Mega Whales",
+        "f_cons": "📦 Consolidations",
+        "th_block": "Block",
+        "th_sig": "Signal",
+        "th_amt": "Amount",
+        "th_flow": "Script Flow",
+        "th_tx": "TX",
+        "pro_h": "⚡ Pro Real-Time Telegram & Custom Watchlist ($5 / month)",
+        "pro_p": "Instant alerts for P2PK ancient awakenings + custom 10-wallet BTC watchlist. Auto-activated via Solana mainnet verification.",
+        "step1": "1. Open Bot:",
+        "free_feed": "Free Feed:",
+        "step2": "2. Send <b>5 USDC (Solana)</b> or <b>0.03+ SOL</b> to:",
+        "step3": "3. Send <code>/verify &lt;tx_hash&gt;</code> in Telegram to unlock Pro in seconds.",
+        "copy": "Copy",
+        "copied": "Copied!",
+        "switch_lbl": "🌐 中文",
+        "other": "zh",
+        "scan_h": "🔬 Zero-Trust BTC Quantum Exposure Scanner",
+        "scan_warn": "Public address ONLY — never connect wallets or enter seed phrases.",
+        "scan_ph": "Paste any Bitcoin address (1..., 3..., bc1q..., bc1p...)",
+        "scan_btn": "Audit Safety",
+        "scan_demo": "Try Demo:",
+        "bar_lbl": "Live Signal Breakdown",
+    },
+    "zh": {
+        "title": "BTC 抗量子观察 & 巨鲸异动雷达",
+        "sub": "每 30 秒自动刷新 • 实时监测中本聪时代 P2PK 迁移与 50+ BTC 巨鲸转账",
+        "join": "📢 加入免费频道",
+        "bot": "🤖 打开机器人",
+        "c_price": "BTC 现价",
+        "c_block": "最新区块",
+        "c_fee": "推荐费率",
+        "c_alerts": "捕获告警",
+        "f_all": "全部信号",
+        "f_mig": "🛡️ 远古 P2PK / 旧地址迁移",
+        "f_mega": "🐋 100+ BTC 超级巨鲸",
+        "f_cons": "📦 大额归集",
+        "th_block": "区块",
+        "th_sig": "信号类型",
+        "th_amt": "金额",
+        "th_flow": "脚本流向",
+        "th_tx": "交易哈希",
+        "pro_h": "⚡ Pro 秒级 Telegram 推送 & 自定义监控（$5 / 月）",
+        "pro_p": "秒级推送 P2PK 远古地址苏醒 + 自定义监控最多 10 个 BTC 地址，Solana 主网自动核验开通。",
+        "step1": "1. 打开机器人：",
+        "free_feed": "免费公开频道：",
+        "step2": "2. 向以下 Solana 地址转入 <b>5 USDC (SPL)</b> 或 <b>≥0.03 SOL</b>：",
+        "step3": "3. 在 Telegram 发送 <code>/verify 交易哈希</code> 秒级自动开通 Pro。",
+        "copy": "复制",
+        "copied": "已复制!",
+        "switch_lbl": "🌐 EN",
+        "other": "en",
+        "scan_h": "🔬 零信任 BTC 地址抗量子安全体检器",
+        "scan_warn": "仅输入公开收款地址 —— 绝对不要连接钱包或泄露任何助记词/私钥。",
+        "scan_ph": "输入任意比特币地址 (1..., 3..., bc1q..., bc1p...) 检测公钥是否暴露",
+        "scan_btn": "立即检测",
+        "scan_demo": "一键体验：",
+        "bar_lbl": "近期链上信号分布",
+    },
+}
+
+
+def render_html(lang="en"):
+    t = RADAR_I18N.get(lang, RADAR_I18N["en"])
     cfg = load_env()
     alerts = get_recent_alerts(35)
     sol_addr = cfg.get("SOL_RECEIVE_ADDR") or "Pending configuration"
@@ -699,20 +917,21 @@ def render_html():
         rows_html = "<tr><td colspan='5' style='text-align:center;color:#94a3b8'>Scanning latest blocks for whale &amp; P2PK legacy moves...</td></tr>"
 
     fees = STATE.get("fees") or {}
+    html_lang = "zh-CN" if lang == "zh" else "en"
     return f"""<!doctype html>
-<html lang="en">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BTC Quantum Watch &amp; Whale Radar — Real-Time P2PK &amp; Whale Monitor</title>
+<title>{t['title']}</title>
 <meta name="description" content="Live Bitcoin block-by-block radar tracking Satoshi-era P2PK exposed-key migrations, legacy-to-SegWit moves, and 50+ BTC whales.">
-<meta property="og:title" content="BTC Quantum Watch &amp; Whale Radar">
+<meta property="og:title" content="{t['title']}">
 <meta property="og:description" content="Real-time P2PK ancient migration &amp; 50+ BTC whale tracker with free Telegram channel and Pro custom watchlists.">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="alternate" type="application/rss+xml" title="BTC Quantum Watch RSS" href="/rss.xml">
 <style>
   * {{ box-sizing:border-box; }}
-  body {{ font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; background:#070b14; color:#e2e8f0; margin:0; padding:20px; }}
+  body {{ font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif; background:#070b14; color:#e2e8f0; margin:0; padding:20px; }}
   .wrap {{ max-width:1060px; margin:0 auto; }}
   .top {{ display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px; }}
   .live-dot {{ display:inline-block; width:9px; height:9px; border-radius:50%; background:#22c55e; margin-right:6px; box-shadow:0 0 8px #22c55e; }}
@@ -740,47 +959,61 @@ def render_html():
 <div class="wrap">
   <div class="top">
     <div>
-      <h1 style="margin:0;font-size:24px">🛡️ BTC Quantum Watch &amp; Whale Radar</h1>
-      <p style="color:#94a3b8;margin:6px 0 0;font-size:14px"><span class="live-dot"></span>Auto-refreshing every 30s &bull; Satoshi-era P2PK &amp; 50+ BTC whale tracker</p>
+      <h1 style="margin:0;font-size:24px">🛡️ {t['title']}</h1>
+      <p style="color:#94a3b8;margin:6px 0 0;font-size:14px"><span class="live-dot"></span>{t['sub']}</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <a class="btn btn-primary" href="https://t.me/{chan_slug}" target="_blank" rel="noopener">📢 Join Free Channel ({tg_chan})</a>
-      <a class="btn" href="https://t.me/{tg_bot.lstrip('@')}" target="_blank" rel="noopener">🤖 Open Bot</a>
+      <a class="btn btn-primary" href="https://t.me/{chan_slug}" target="_blank" rel="noopener">{t['join']} ({tg_chan})</a>
+      <a class="btn" href="https://t.me/{tg_bot.lstrip('@')}" target="_blank" rel="noopener">{t['bot']}</a>
       <a class="btn" href="https://github.com/ekkopinkman/btc-quantum-watch" target="_blank" rel="noopener">⭐ GitHub</a>
-      <a class="btn" href="http://152.175.242.52:8504/" target="_blank" rel="noopener">🎬 Daily Cinema</a>
+      <a class="btn" href="/?lang={t['other']}">{t['switch_lbl']}</a>
     </div>
   </div>
   <div class="cards">
-    <div class="card"><div class="label">BTC Price</div><div class="val" id="btc-usd">${STATE['btc_usd']:,}</div></div>
-    <div class="card"><div class="label">Block Height</div><div class="val" id="tip-h">#{STATE['tip_height']:,}</div></div>
-    <div class="card"><div class="label">Fast Fee</div><div class="val" id="fee-v">{fees.get('fastestFee','-')} sat/vB</div></div>
-    <div class="card"><div class="label">Tracked Alerts</div><div class="val" id="cnt-v">{STATE['alerts_found']}</div></div>
+    <div class="card"><div class="label">{t['c_price']}</div><div class="val" id="btc-usd">${STATE['btc_usd']:,}</div></div>
+    <div class="card"><div class="label">{t['c_block']}</div><div class="val" id="tip-h">#{STATE['tip_height']:,}</div></div>
+    <div class="card"><div class="label">{t['c_fee']}</div><div class="val" id="fee-v">{fees.get('fastestFee','-')} sat/vB</div></div>
+    <div class="card"><div class="label">{t['c_alerts']}</div><div class="val" id="cnt-v">{STATE['alerts_found']}</div></div>
+  </div>
+  <div class="card" style="margin-bottom:20px;border-color:#1e3a8a;background:linear-gradient(135deg,#0f172a,#111827)">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+      <strong style="font-size:16px">{t['scan_h']}</strong>
+      <span style="font-size:12px;color:#fbbf24">⚠️ {t['scan_warn']}</span>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input id="q-addr" placeholder="{t['scan_ph']}" style="flex:1;min-width:240px;padding:10px 14px;border-radius:9px;border:1px solid #334155;background:#070b14;color:#f8fafc;font-size:14px">
+      <button class="btn btn-primary" onclick="runAudit()">{t['scan_btn']}</button>
+    </div>
+    <div style="margin-top:8px;font-size:12px;color:#94a3b8">
+      {t['scan_demo']}
+      <a href="javascript:void(0)" onclick="demoAudit('1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa')" style="color:#38bdf8;margin-right:10px">Satoshi Genesis (1A1z...)</a>
+      <a href="javascript:void(0)" onclick="demoAudit('bc1qgdjqv0av3q56jvd82tkdjpy7gdp9ut8tlqmgrpmv24sq90ecnvqqjwvw97')" style="color:#38bdf8">Bitfinex Cold (bc1q...)</a>
+    </div>
+    <div id="audit-res" style="display:none;margin-top:12px;padding:14px;border-radius:10px;background:#070b14;border:1px solid #1e293b;font-size:13px;line-height:1.7"></div>
   </div>
   <div class="filters">
-    <button class="tab active" onclick="filterRows('ALL', this)">All Signals</button>
-    <button class="tab" onclick="filterRows('MIGRATION', this)">🛡️ P2PK / Legacy Migrations</button>
-    <button class="tab" onclick="filterRows('WHALE100', this)">🐋 100+ BTC Mega Whales</button>
-    <button class="tab" onclick="filterRows('CONSOLIDATION', this)">📦 Consolidations</button>
+    <button class="tab active" onclick="filterRows('ALL', this)">{t['f_all']}</button>
+    <button class="tab" onclick="filterRows('MIGRATION', this)">{t['f_mig']}</button>
+    <button class="tab" onclick="filterRows('WHALE100', this)">{t['f_mega']}</button>
+    <button class="tab" onclick="filterRows('CONSOLIDATION', this)">{t['f_cons']}</button>
   </div>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Block</th><th>Signal</th><th>Amount</th><th>Script Flow</th><th>TX</th></tr></thead>
+      <thead><tr><th>{t['th_block']}</th><th>{t['th_sig']}</th><th>{t['th_amt']}</th><th>{t['th_flow']}</th><th>{t['th_tx']}</th></tr></thead>
       <tbody id="alert-body">{rows_html}</tbody>
     </table>
   </div>
   <div class="pro">
-    <h3 style="margin-top:0">⚡ Pro Real-Time Telegram &amp; Custom Watchlist ($5 / month)</h3>
-    <p style="color:#cbd5e1;margin:6px 0">Instant alerts for P2PK ancient awakenings + custom 10-wallet BTC watchlist. Auto-activated via Solana mainnet verification.</p>
-    <p style="color:#94a3b8;font-size:13px;margin:8px 0">1. Open Bot: <a href="https://t.me/{tg_bot.lstrip('@')}" target="_blank" style="color:#38bdf8">{tg_bot}</a> &nbsp;|&nbsp; Free Feed: <a href="https://t.me/{chan_slug}" target="_blank" style="color:#38bdf8">{tg_chan}</a></p>
-    <p style="color:#94a3b8;font-size:13px;margin:8px 0">2. Send <b>5 USDC (Solana)</b> or <b>0.03+ SOL</b> to: <code id="sol-addr">{sol_addr}</code> <button class="btn" style="padding:3px 9px;font-size:12px;margin-left:6px" onclick="copySol()">Copy</button></p>
-    <p style="color:#94a3b8;font-size:13px;margin:8px 0">3. Send <code>/verify &lt;tx_hash&gt;</code> in Telegram to unlock Pro in seconds.</p>
+    <h3 style="margin-top:0">{t['pro_h']}</h3>
+    <p style="color:#cbd5e1;margin:6px 0">{t['pro_p']}</p>
+    <p style="color:#94a3b8;font-size:13px;margin:8px 0">{t['step1']} <a href="https://t.me/{tg_bot.lstrip('@')}" target="_blank" style="color:#38bdf8">{tg_bot}</a> &nbsp;|&nbsp; {t['free_feed']} <a href="https://t.me/{chan_slug}" target="_blank" style="color:#38bdf8">{tg_chan}</a></p>
+    <p style="color:#94a3b8;font-size:13px;margin:8px 0">{t['step2']} <code id="sol-addr">{sol_addr}</code> <button class="btn" style="padding:3px 9px;font-size:12px;margin-left:6px" onclick="copySol(this)">{t['copy']}</button></p>
+    <p style="color:#94a3b8;font-size:13px;margin:8px 0">{t['step3']}</p>
     <p style="color:#64748b;font-size:12px;margin:10px 0 0">Open API: <a href="/api/status" style="color:#64748b">/api/status</a> &bull; <a href="/api/alerts" style="color:#64748b">/api/alerts</a> &bull; <a href="/rss.xml" style="color:#64748b">/rss.xml</a> &bull; Last poll: <span id="last-poll">{STATE['last_poll']}</span></p>
   </div>
 </div>
 <script>
-let activeFilter = 'ALL';
 function filterRows(mode, btn) {{
-  activeFilter = mode;
   document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
   document.querySelectorAll('#alert-body tr[data-cls]').forEach(tr => {{
@@ -793,10 +1026,57 @@ function filterRows(mode, btn) {{
     tr.style.display = show ? '' : 'none';
   }});
 }}
-function copySol() {{
-  navigator.clipboard.writeText(document.getElementById('sol-addr').innerText);
-  event.target.innerText = 'Copied!';
-  setTimeout(() => event.target.innerText = 'Copy', 1800);
+function copySol(btn) {{
+  const text = document.getElementById('sol-addr').innerText;
+  function done() {{
+    btn.innerText = '{t['copied']}';
+    setTimeout(() => btn.innerText = '{t['copy']}', 1800);
+  }}
+  if (navigator.clipboard && window.isSecureContext) {{
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy());
+  }} else {{
+    fallbackCopy();
+  }}
+  function fallbackCopy() {{
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    try {{ document.execCommand('copy'); done(); }} catch (e) {{ prompt('Copy:', text); }}
+    document.body.removeChild(ta);
+  }}
+}}
+function demoAudit(a) {{
+  document.getElementById('q-addr').value = a;
+  runAudit();
+}}
+async function runAudit() {{
+  const addr = (document.getElementById('q-addr').value || '').trim();
+  const box = document.getElementById('audit-res');
+  if (!addr) return;
+  box.style.display = 'block';
+  box.innerHTML = '🔍 Scanning Bitcoin mainnet via mempool.space...';
+  try {{
+    const r = await (await fetch('/api/check?address=' + encodeURIComponent(addr))).json();
+    if (!r.ok) {{
+      box.innerHTML = '<span style="color:#f87171">❌ ' + r.error + '</span>';
+      return;
+    }}
+    const col = r.risk === 'SAFE' ? '#22c55e' : (r.risk === 'HIGH' ? '#ef4444' : '#f59e0b');
+    const exp = r.pubkey_exposed ? '⚠️ EXPOSED ON-CHAIN' : '✅ HIDDEN (HASH-LOCKED)';
+    const adv = '{lang}' === 'zh' ? r.advice_zh : r.advice_en;
+    box.innerHTML =
+      '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px">' +
+      '<span><b>Grade:</b> <span style="background:' + col + ';color:#fff;padding:2px 9px;border-radius:999px;font-weight:700">' + r.grade + ' (' + r.risk + ')</span></span>' +
+      '<span><b>Balance:</b> ' + r.balance_btc + ' BTC (~$' + Number(r.balance_usd).toLocaleString() + ')</span></div>' +
+      '<div><b>Type:</b> ' + r.addr_type + ' &nbsp;|&nbsp; <b>Public Key:</b> ' + exp + ' &nbsp;|&nbsp; <b>UTXOs:</b> ' + r.funded_txos + ' in / ' + r.spent_txos + ' out</div>' +
+      '<div style="margin-top:6px;color:#cbd5e1">💡 ' + adv + '</div>';
+  }} catch (e) {{
+    box.innerHTML = '<span style="color:#f87171">Network error while auditing address.</span>';
+  }}
 }}
 setInterval(async () => {{
   try {{
@@ -827,19 +1107,31 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def _route(self, head_only=False):
-        if self.path.startswith("/api/status"):
+        from urllib.parse import parse_qs, urlparse
+        parsed = urlparse(self.path)
+        path = parsed.path
+        qs = parse_qs(parsed.query)
+        lang = (qs.get("lang") or ["en"])[0].lower()
+        if lang not in ("en", "zh"):
+            lang = "en"
+        if path.startswith("/api/status"):
             self._send(200, "application/json", json.dumps(STATE, ensure_ascii=False, indent=2), head_only)
-        elif self.path.startswith("/api/alerts"):
+        elif path.startswith("/api/alerts"):
             self._send(200, "application/json", json.dumps(get_recent_alerts(50), ensure_ascii=False, indent=2), head_only)
-        elif self.path.startswith("/rss.xml"):
-            self._send(200, "application/rss+xml; charset=utf-8", render_rss(), head_only)
-        elif self.path.startswith("/robots.txt"):
+        elif path.startswith("/api/check"):
+            addr = (qs.get("address") or [""])[0].strip()
+            self._send(200, "application/json", json.dumps(analyze_btc_quantum_risk(addr), ensure_ascii=False, indent=2), head_only)
+        elif path.startswith("/rss.xml"):
+            self._send(200, "application/xml; charset=utf-8", render_rss(), head_only)
+        elif path.startswith("/rss.xsl"):
+            self._send(200, "application/xslt+xml; charset=utf-8", render_rss_xsl(), head_only)
+        elif path.startswith("/robots.txt"):
             self._send(200, "text/plain; charset=utf-8", "User-agent: *\nAllow: /\nSitemap: http://152.175.242.52:8503/sitemap.xml\n", head_only)
-        elif self.path.startswith("/sitemap.xml"):
+        elif path.startswith("/sitemap.xml"):
             sm = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>http://152.175.242.52:8503/</loc></url></urlset>'
             self._send(200, "application/xml; charset=utf-8", sm, head_only)
         else:
-            self._send(200, "text/html; charset=utf-8", render_html(), head_only)
+            self._send(200, "text/html; charset=utf-8", render_html(lang=lang), head_only)
 
     def do_GET(self):
         self._route(head_only=False)

@@ -2,7 +2,7 @@
 
 Lightweight, zero-dependency Python real-time monitor for **Satoshi-era P2PK exposed-public-key migrations**, legacy-to-SegWit moves, and **50+ BTC whale transactions**, with built-in **Telegram Channel: [@btc_whale_radar](https://t.me/btc_whale_radar) | Bot: [@btc_quantum_watch_bot](https://t.me/btc_quantum_watch_bot)
 
-- **Live Web Dashboard**: http://152.175.242.52:8503/
+- **Live Web Dashboard**: https://radar.152-175-242-52.sslip.io/
 - **Telegram Channel: [@btc_whale_radar](https://t.me/btc_whale_radar) | Bot: [@btc_quantum_watch_bot](https://t.me/btc_quantum_watch_bot)
 - **JSON API**: `/api/status` | `/api/alerts`
 

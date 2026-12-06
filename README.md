@@ -1,33 +1,54 @@
-# BTC Quantum Watch & Whale Radar
+# BTC Quantum Watch & 50+ BTC Whale Radar (MCP + x402 Solana USDC)
 
-Lightweight, zero-dependency Python real-time monitor for **Satoshi-era P2PK exposed-public-key migrations**, legacy-to-SegWit moves, and **50+ BTC whale transactions**, with built-in **Telegram Channel: [@btc_whale_radar](https://t.me/btc_whale_radar) | Bot: [@btc_quantum_watch_bot](https://t.me/btc_quantum_watch_bot)
+> **Live Web Scanner**: [https://radar.152-175-242-52.sslip.io](https://radar.152-175-242-52.sslip.io)
+> **Remote MCP Endpoint**: `https://radar.152-175-242-52.sslip.io/mcp`
+> **x402 Discovery Manifest**: `https://radar.152-175-242-52.sslip.io/.well-known/x402`
+> **OpenAPI 3.1 Spec**: `https://radar.152-175-242-52.sslip.io/openapi.json`
+> **Real-Time Telegram Alerts**: [@btc_whale_radar](https://t.me/btc_whale_radar)
 
-- **Live Web Dashboard**: https://radar.152-175-242-52.sslip.io/
-- **Telegram Channel: [@btc_whale_radar](https://t.me/btc_whale_radar) | Bot: [@btc_quantum_watch_bot](https://t.me/btc_quantum_watch_bot)
-- **JSON API**: `/api/status` | `/api/alerts`
+Zero-trust Bitcoin post-quantum public-key exposure scanner (P2PK / reused P2PKH / SegWit / Taproot) and live 50+ BTC mainnet whale alert radar — engineered for both humans and **autonomous AI agents** via **MCP (Model Context Protocol)** and **x402 v2 Solana USDC pay-per-call**.
 
-## Why This Exists
-Following late-2026 post-quantum security advisories, early Bitcoin holders started migrating coins out of exposed-public-key legacy scripts (`P2PK` / `P2PKH`) into modern SegWit/Taproot addresses (`bc1q` / `bc1p`). Markets often mistake defensive self-custody migrations for exchange dumps.
+---
 
-**BTC Quantum Watch** scans every new Bitcoin block in real time (using `mempool.space` API), classifies input/output script types, and distinguishes:
-- `P2PK_ANCIENT_MIGRATION` / `P2PK_ANCIENT_SPLIT`
-- `LEGACY_TO_SEGWIT_MIGRATION`
-- `WHALE_CONSOLIDATION` / `WHALE_BATCH_DISTRIBUTION` / `WHALE_TRANSFER`
+## Connect via MCP (Claude Desktop / Cursor / AI Agents)
 
-## Features
-- **Ultra-lightweight**: Pure Python 3 standard library (~23 MB RAM, SQLite storage, zero pip dependencies).
-- **Telegram Channel: [@btc_whale_radar](https://t.me/btc_whale_radar) | Bot: [@btc_quantum_watch_bot](https://t.me/btc_quantum_watch_bot)
-- **Non-custodial Crypto Subscriptions**: Automated on-chain Solana RPC verification for USDC (SPL) or SOL payments.
+### Option A: Streamable HTTP Remote MCP (Zero Install)
+- **Endpoint**: `https://radar.152-175-242-52.sslip.io/mcp`
+- **Manifest**: `https://radar.152-175-242-52.sslip.io/.well-known/mcp.json`
 
-## Quick Start
-```bash
-cp config.env.example config.env
-# Edit config.env with your TG_BOT_TOKEN and SOL_RECEIVE_ADDR
-python3 app.py
+### Option B: Stdio MCP Bridge (`mcp/server.py`)
+```json
+{
+  "mcpServers": {
+    "btc-quantum-watch": {
+      "command": "python3",
+      "args": ["mcp/server.py"]
+    }
+  }
+}
 ```
+Exposed tools: `btc_quantum_check`, `btc_whale_alerts`, `btc_x402_paid_endpoints`.
 
-## Pro Real-Time Alerts ($5 / month)
-Want instant Telegram alerts for P2PK ancient awakenings + custom 10-wallet BTC watchlists?
-1. Open [@btc_quantum_watch_bot](https://t.me/btc_quantum_watch_bot)
-2. Send `/pro` for Solana USDC/SOL activation instructions.
+---
 
+## Pay-Per-Call x402 v2 APIs (Solana Mainnet USDC)
+
+- **Network**: `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` (Solana Mainnet)
+- **Asset**: `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` (USDC SPL)
+- **PayTo**: `GGE6HMGY8j5accwtfLQdCwc3R5hZns4Z3WeTVaU1qXjH`
+- **Discovery**: `GET https://radar.152-175-242-52.sslip.io/.well-known/x402` | `GET https://radar.152-175-242-52.sslip.io/openapi.json` | `GET https://radar.152-175-242-52.sslip.io/llms.txt`
+
+| Endpoint | Method | Price (USDC) | Description |
+|---|---:|---:|---|
+| `/api/x402/quantum-audit?address=<btc>` | `GET` | **$0.01** (`10000`) | Institutional deep quantum audit + threat model + remediation |
+| `/api/x402/whale-feed?limit=50` | `GET` | **$0.02** (`20000`) | Enriched 50+ BTC whale & P2PK ledger + aggregate USD/BTC volume |
+| `/api/x402/batch-audit` | `POST` | **$0.05** (`50000`) | Batch quantum risk audit for up to 20 Bitcoin addresses |
+
+---
+
+## Free Public Resources
+- Live Scanner & Dashboard: [https://radar.152-175-242-52.sslip.io](https://radar.152-175-242-52.sslip.io)
+- Quantum Risk Technical Guide: [https://radar.152-175-242-52.sslip.io/quantum-risk](https://radar.152-175-242-52.sslip.io/quantum-risk)
+- Live 50+ BTC Whale Ledger: [https://radar.152-175-242-52.sslip.io/whales](https://radar.152-175-242-52.sslip.io/whales)
+- Daily Automated Mainnet Reports: [`reports/latest-daily-report.md`](reports/latest-daily-report.md)
+- Zero-Dependency CLI: `python3 cli/btc_quantum_check.py 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa`

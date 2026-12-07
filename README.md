@@ -52,3 +52,9 @@ Exposed tools: `btc_quantum_check`, `btc_whale_alerts`, `btc_x402_paid_endpoints
 - Live 50+ BTC Whale Ledger: [https://radar.152-175-242-52.sslip.io/whales](https://radar.152-175-242-52.sslip.io/whales)
 - Daily Automated Mainnet Reports: [`reports/latest-daily-report.md`](reports/latest-daily-report.md)
 - Zero-Dependency CLI: `python3 cli/btc_quantum_check.py 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa`
+
+## MCP Directory & Inspector
+
+[![ekkopinkman/btc-quantum-watch MCP server](https://glama.ai/mcp/servers/ekkopinkman/btc-quantum-watch/badges/score.svg)](https://glama.ai/mcp/servers/ekkopinkman/btc-quantum-watch)
+
+Browse tools, inspect metadata, or test this server online via [Glama MCP Servers](https://glama.ai/mcp/servers/ekkopinkman/btc-quantum-watch) or connect directly to our live Remote MCP endpoint at `https://radar.152-175-242-52.sslip.io/mcp`.

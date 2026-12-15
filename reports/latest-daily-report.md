@@ -1,41 +1,41 @@
-# Daily Bitcoin Whale (50+ BTC) & Quantum Risk Ledger — 2026-12-14
+# Daily Bitcoin Whale (50+ BTC) & Quantum Risk Ledger — 2026-12-15
 
 > Live interactive scanner: **[https://radar.152-175-242-52.sslip.io](https://radar.152-175-242-52.sslip.io)**
 > Quantum risk guide: **[https://radar.152-175-242-52.sslip.io/quantum-risk](https://radar.152-175-242-52.sslip.io/quantum-risk)**
 > Free real-time Telegram alerts: **[@btc_whale_radar](https://t.me/btc_whale_radar)**
 
 - **Total mainnet anomalies tracked**: `500`
-- **Updated (UTC)**: `2026-12-14 03:00 UTC`
+- **Updated (UTC)**: `2026-12-15 03:00 UTC`
 
 ## Latest 25 Mainnet Whale & Legacy P2PK Detections
 
 | UTC Time | Type | Volume | Mempool TX |
 |---|---|---:|---|
-| `2026-12-14T02:51:52` | `WHALE_TRANSFER` | **67.31 BTC** ($3,216,965) | [`d87822a9c09c47...`](https://mempool.space/tx/d87822a9c09c474520688f477317f81fba9aefa336e83bfcc57ca2bbcfd7286f) |
-| `2026-12-14T02:26:44` | `WHALE_TRANSFER` | **81.09 BTC** ($3,865,691) | [`9ff74e3be4e2fe...`](https://mempool.space/tx/9ff74e3be4e2fe05f2013cf61af1bd25b8d02c13de46abb743e2e2f4e7cd3e18) |
-| `2026-12-14T02:26:44` | `WHALE_TRANSFER` | **60.00 BTC** ($2,860,183) | [`dbafa77ea24851...`](https://mempool.space/tx/dbafa77ea24851b0f0ac651f35a456aa0e1bacc8a3bb871ea629508b47e65921) |
-| `2026-12-14T01:34:23` | `WHALE_TRANSFER` | **14320.00 BTC** ($681,760,831) | [`4ebd2bbabd001a...`](https://mempool.space/tx/4ebd2bbabd001a95a7bedf74bdadf81c491a07f469aa455860821c756c4ef5f3) |
-| `2026-12-14T01:07:06` | `WHALE_TRANSFER` | **67.58 BTC** ($3,223,248) | [`e4c855e1effe63...`](https://mempool.space/tx/e4c855e1effe6384c23afc5c54b84d68f1a8d30cc4baaf4c5cb2de34d4704f5f) |
-| `2026-12-14T00:59:30` | `WHALE_TRANSFER` | **67.60 BTC** ($3,225,572) | [`8984d7c0159ec7...`](https://mempool.space/tx/8984d7c0159ec7b4c7f9a78409531f52774ee0931c98a34a77f7cb1b88cbee3b) |
-| `2026-12-14T00:56:27` | `WHALE_TRANSFER` | **67.69 BTC** ($3,229,958) | [`78134d8cdf63ff...`](https://mempool.space/tx/78134d8cdf63ff79708ef0a088e215cd0dcd619e7d6eedd95312496ba1520d2a) |
-| `2026-12-14T00:56:27` | `WHALE_TRANSFER` | **67.70 BTC** ($3,230,518) | [`27588d7293605d...`](https://mempool.space/tx/27588d7293605da97a56ca14330224a8e6b7a66262019535357fbe886dc29900) |
-| `2026-12-14T00:56:27` | `WHALE_TRANSFER` | **67.70 BTC** ($3,230,672) | [`6c883fe52a0373...`](https://mempool.space/tx/6c883fe52a03733852b397d4ef93f43b500f60bca5fd3db248cf25fb9fc482c6) |
-| `2026-12-14T00:56:27` | `WHALE_TRANSFER` | **67.72 BTC** ($3,231,605) | [`da32a5e83b41ad...`](https://mempool.space/tx/da32a5e83b41adf5f1d6856073f2ff5f4c8f801430debf59512bad2dc4c17eeb) |
-| `2026-12-14T00:41:18` | `WHALE_TRANSFER` | **105.09 BTC** ($5,017,671) | [`aa9af26db1e229...`](https://mempool.space/tx/aa9af26db1e2299032e24cd1fa90efbeab947294a72c8effeed408e2e5d6dbe7) |
-| `2026-12-14T00:39:46` | `WHALE_TRANSFER` | **67.74 BTC** ($3,234,082) | [`1ed64f0f870572...`](https://mempool.space/tx/1ed64f0f87057266d8b483219a6b68745e3e866256e9c75914015fdab29454c1) |
-| `2026-12-14T00:36:43` | `WHALE_TRANSFER` | **67.75 BTC** ($3,242,618) | [`5859bdc03cc8f6...`](https://mempool.space/tx/5859bdc03cc8f696a5c529a45e47d8c1a78d2b869489db5d7c73965cf4d62a1a) |
-| `2026-12-14T00:36:43` | `WHALE_TRANSFER` | **67.77 BTC** ($3,243,907) | [`d161bce5e113a7...`](https://mempool.space/tx/d161bce5e113a7f00f8b95dc22e55dd785aa04409d0601d16ed7a0102e4179a2) |
-| `2026-12-14T00:32:55` | `WHALE_TRANSFER` | **67.82 BTC** ($3,249,835) | [`b44b4399080223...`](https://mempool.space/tx/b44b4399080223881c98d36ce910abfa67452be0723c818317e470eb24006ebd) |
-| `2026-12-14T00:23:02` | `WHALE_TRANSFER` | **2012.41 BTC** ($96,030,306) | [`bedc9454e5d28b...`](https://mempool.space/tx/bedc9454e5d28b92034603e4480aaddec183f477ebaa95fe620b3d2e145163ae) |
-| `2026-12-14T00:23:02` | `WHALE_TRANSFER` | **68.08 BTC** ($3,248,594) | [`26971f33b51872...`](https://mempool.space/tx/26971f33b51872ed5934a69ad61c28f9a4f445f36c4a5aa6849123c8d57a544d) |
-| `2026-12-13T23:58:45` | `WHALE_TRANSFER` | **64.59 BTC** ($3,076,052) | [`c0981b93866948...`](https://mempool.space/tx/c0981b93866948ef9160da347c17feff5b7ef99eb865458a6437e132920dabc9) |
-| `2026-12-13T23:45:06` | `WHALE_TRANSFER` | **64.60 BTC** ($3,081,588) | [`7265e135050987...`](https://mempool.space/tx/7265e135050987aa944bc6020f923bc2d3479b400f2f1adaf506ba162a28476a) |
-| `2026-12-13T23:13:57` | `LEGACY_TO_SEGWIT_MIGRATION` | **99.00 BTC** ($4,737,839) | [`dfbe59e72fe3ec...`](https://mempool.space/tx/dfbe59e72fe3ecd22126fae80d7e5e04d6aaa5a43260712dd78d6b789002108e) |
-| `2026-12-13T23:13:57` | `WHALE_TRANSFER` | **156.97 BTC** ($7,511,904) | [`6ec6db7d6fd932...`](https://mempool.space/tx/6ec6db7d6fd9329d4f59de9994e866166c4c33c9ce1eac4321c8deafeb2e5c39) |
-| `2026-12-13T23:08:38` | `WHALE_TRANSFER` | **110.15 BTC** ($5,271,433) | [`dd64725c24e056...`](https://mempool.space/tx/dd64725c24e0564e4e8e94c1fd835b6533f5747ec0b1eda8a137ed84ef4ae0b7) |
-| `2026-12-13T23:08:38` | `WHALE_TRANSFER` | **200.00 BTC** ($9,571,399) | [`5cd6b4ab6609f8...`](https://mempool.space/tx/5cd6b4ab6609f8ea4bcc8772ffb0cfa60086e9542d32e305a10966118e37e991) |
-| `2026-12-13T22:08:42` | `WHALE_TRANSFER` | **121.11 BTC** ($5,797,267) | [`c3c590af64ac43...`](https://mempool.space/tx/c3c590af64ac43af3f2da417490ab421736c620c7aa582e3e2d6ce0f2a87adf4) |
-| `2026-12-13T21:48:13` | `WHALE_BATCH_DISTRIBUTION` | **150.00 BTC** ($7,183,648) | [`6f715cf32b19cc...`](https://mempool.space/tx/6f715cf32b19cc1b9458c80f927071ec6ad7b50b264e211836917d56d7403c1e) |
+| `2026-12-15T02:38:50` | `WHALE_TRANSFER` | **94.05 BTC** ($4,292,617) | [`2a9f14aefdf93a...`](https://mempool.space/tx/2a9f14aefdf93affb5d46bf039f0359f3f8658a03703b41f7365caa833b97a11) |
+| `2026-12-15T02:38:50` | `WHALE_TRANSFER` | **102.39 BTC** ($4,672,850) | [`1eb6ec128bdae2...`](https://mempool.space/tx/1eb6ec128bdae20efb59797b72dd3a7d08b8abfe695c6b5a5483628dbe6e0c5b) |
+| `2026-12-15T02:31:59` | `WHALE_TRANSFER` | **144.65 BTC** ($6,587,079) | [`780a7467861bf3...`](https://mempool.space/tx/780a7467861bf3bae0ee85bea56fe4c2b4abc3376bd81dbfe6e969d64ba33b2e) |
+| `2026-12-15T02:31:59` | `WHALE_BATCH_DISTRIBUTION` | **69.87 BTC** ($3,181,532) | [`ddbe9b953f1722...`](https://mempool.space/tx/ddbe9b953f17227b07c56bc281c2ca49047102db04c6f80d607119c691c4fdd8) |
+| `2026-12-15T02:24:16` | `WHALE_TRANSFER` | **329.95 BTC** ($15,002,165) | [`a56b6271093d7d...`](https://mempool.space/tx/a56b6271093d7dee8e5a455597e124ff210cb9439193a2a0cc39931a6f95eba1) |
+| `2026-12-15T02:18:10` | `WHALE_TRANSFER` | **300.00 BTC** ($13,646,086) | [`f2c943cb3b23e1...`](https://mempool.space/tx/f2c943cb3b23e1ff337829b8119b5f62ffa02ead567d2df723f227331cdf1f59) |
+| `2026-12-15T02:18:08` | `WHALE_TRANSFER` | **250.00 BTC** ($11,371,736) | [`15adf123b760f8...`](https://mempool.space/tx/15adf123b760f85e9420c1cf0b9efcbe6c3946c688a044d87ad4b547edbb59c0) |
+| `2026-12-15T02:18:06` | `WHALE_TRANSFER` | **300.00 BTC** ($13,646,086) | [`d6f1c96b6f92b0...`](https://mempool.space/tx/d6f1c96b6f92b001bfec28782f001e9aa550b5ae8e9028e7fc2e57f05ed70679) |
+| `2026-12-15T02:11:14` | `WHALE_CONSOLIDATION` | **161.26 BTC** ($7,363,845) | [`1bde09a6c9f447...`](https://mempool.space/tx/1bde09a6c9f4479323e3687f92e096e3f2ff9cd7f5088b66ba627185c194ba62) |
+| `2026-12-15T02:11:14` | `WHALE_TRANSFER` | **72.87 BTC** ($3,327,632) | [`d79e66f1371a93...`](https://mempool.space/tx/d79e66f1371a93bb29f74441c431e7342102f3e62b699538070e8d1a7d1c3623) |
+| `2026-12-15T02:02:05` | `WHALE_TRANSFER` | **73.00 BTC** ($3,325,280) | [`b4ad0b6432ffdd...`](https://mempool.space/tx/b4ad0b6432ffdde4daa6286fcea6f6ff5f05acad11d3f75be1f57271915b2bec) |
+| `2026-12-15T01:57:31` | `WHALE_TRANSFER` | **55.10 BTC** ($2,512,395) | [`b86157087b9911...`](https://mempool.space/tx/b86157087b991145e78eef72cbdea1b1810c68a7c4b06b2d7e70a12f1c532297) |
+| `2026-12-15T01:55:13` | `WHALE_TRANSFER` | **56.45 BTC** ($2,574,038) | [`43c92052022828...`](https://mempool.space/tx/43c92052022828e03aa51f2cea7dcfaf8b2d9315c23ee5c344c8d929993fc89d) |
+| `2026-12-15T01:55:13` | `WHALE_BATCH_DISTRIBUTION` | **69.45 BTC** ($3,166,751) | [`1b0d10472205ff...`](https://mempool.space/tx/1b0d10472205ff4a9320a16cadadab8d55750c2f43f6aaa61953a25e835cf9c9) |
+| `2026-12-15T01:55:11` | `LEGACY_TO_SEGWIT_MIGRATION` | **600.00 BTC** ($27,358,195) | [`59ee3146de1f73...`](https://mempool.space/tx/59ee3146de1f73588b27da91b136fe477c3c96f98c2a4ba55805fb6aac9ef3fa) |
+| `2026-12-15T01:39:13` | `WHALE_TRANSFER` | **126.98 BTC** ($5,786,296) | [`68f1cacac5063c...`](https://mempool.space/tx/68f1cacac5063c235406abd6c305564c24e0bf3bd3c48230426a9e500c3e6230) |
+| `2026-12-15T01:39:11` | `WHALE_TRANSFER` | **211.61 BTC** ($9,642,863) | [`85cbca2d1f9dcc...`](https://mempool.space/tx/85cbca2d1f9dccccae1f8577e478f0f2c82853dc364fc20439449fea9e23740b) |
+| `2026-12-15T00:43:43` | `WHALE_TRANSFER` | **59.16 BTC** ($2,704,281) | [`4721d58ac22a64...`](https://mempool.space/tx/4721d58ac22a64c3ddeaa9ced8f0755cfa88911307231ce7d86d4c16439962bc) |
+| `2026-12-15T00:36:05` | `WHALE_TRANSFER` | **63.99 BTC** ($2,923,252) | [`0b01ed8389dea5...`](https://mempool.space/tx/0b01ed8389dea5e481e92e55d92efb5fe82be8fff1d0ff4c9142e2a34d5c8b55) |
+| `2026-12-15T00:17:48` | `WHALE_TRANSFER` | **21578.86 BTC** ($989,217,896) | [`47e1c8be1915f4...`](https://mempool.space/tx/47e1c8be1915f40bc4b8dde604fc08351f2280c568b9f7199e5eb90d3a64c583) |
+| `2026-12-15T00:10:12` | `WHALE_TRANSFER` | **58.86 BTC** ($2,694,331) | [`2f8faa77fb2eb8...`](https://mempool.space/tx/2f8faa77fb2eb85b6320dafb7d2080f95727c353213145ff48a125fd240445fc) |
+| `2026-12-15T00:10:12` | `WHALE_TRANSFER` | **58.86 BTC** ($2,694,337) | [`0afc84956c7390...`](https://mempool.space/tx/0afc84956c7390873b8e9f1cf467d640c1b4ab70ea9a430988e1d16d6835bb53) |
+| `2026-12-15T00:10:12` | `WHALE_TRANSFER` | **58.87 BTC** ($2,694,435) | [`485f7d918e4a36...`](https://mempool.space/tx/485f7d918e4a36e4f63350968b2a8a6c22c57c25da8793812a44ffd4de544fc8) |
+| `2026-12-14T23:45:05` | `WHALE_TRANSFER` | **63.33 BTC** ($2,890,432) | [`4e3dd07fd34f60...`](https://mempool.space/tx/4e3dd07fd34f6042d10836793c4338032d712f7f80285fbfd893a3b556c0c299) |
+| `2026-12-14T23:45:05` | `WHALE_TRANSFER` | **87.74 BTC** ($4,004,587) | [`463573a0930e53...`](https://mempool.space/tx/463573a0930e537ee8e656e4c33849c1f6bcd85bc730a10cd2c470c56f82709b) |
 
 ---
 

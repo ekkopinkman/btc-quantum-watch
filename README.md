@@ -1,4 +1,6 @@
 # BTC Quantum Watch & 50+ BTC Whale Radar (MCP + x402 Solana USDC)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-ekkopinkman-btc-quantum-watch-9ed1ba03/badge.svg)](https://www.tensorblock.co/mcp/servers/github-ekkopinkman-btc-quantum-watch-9ed1ba03)
+
 
 > **Live Web Scanner**: [https://radar.152-175-242-52.sslip.io](https://radar.152-175-242-52.sslip.io)
 > **Remote MCP Endpoint**: `https://radar.152-175-242-52.sslip.io/mcp`
